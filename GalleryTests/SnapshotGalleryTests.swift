@@ -75,7 +75,7 @@ final class SnapshotGalleryTests: XCTestCase {
         try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
 
         // The boundary line's measurement: the app's real store and the shared URL session, from here to the line.
-        let boundaries = GalleryBoundaries.begin(store: .standard)
+        let boundaries = GalleryBoundaries(measuring: .standard)
         defer { boundaries.cancel() }
 
         var entries: [ManifestEntry] = []

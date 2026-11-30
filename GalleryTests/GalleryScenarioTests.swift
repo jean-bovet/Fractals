@@ -664,7 +664,7 @@ final class GalleryScenarioTests: XCTestCase {
 
     /// A scenario built the production way lives in its own suite: the measured store and the network stay untouched.
     func testBoundaryLineIsZeroForARunThatCrossesNothing() async throws {
-        let boundaries = GalleryBoundaries.begin(store: scratchStore())
+        let boundaries = GalleryBoundaries(measuring: scratchStore())
         let built = GalleryScenarios.scenario("board-mandelbrot-first-launch").build(.light)
         built.store.switchType(to: .julia)
         built.store.enterBackground()
@@ -679,7 +679,7 @@ final class GalleryScenarioTests: XCTestCase {
     /// count would be 0.
     func testBoundaryLineCountsPendingProductionSavesAndASharedSessionRequest() async throws {
         let defaults = scratchStore()
-        let boundaries = GalleryBoundaries.begin(store: defaults)
+        let boundaries = GalleryBoundaries(measuring: defaults)
         defer { boundaries.cancel() }
         let store = StateStore(defaults: defaults)
         do {
@@ -701,19 +701,28 @@ final class GalleryScenarioTests: XCTestCase {
         seeded.switchType(to: .julia)
         seeded.enterBackground()
         XCTAssertNotNil(defaults.data(forKey: StateStore.journalKey))
-        let boundaries = GalleryBoundaries.begin(store: defaults)
+        let boundaries = GalleryBoundaries(measuring: defaults)
         defer { boundaries.cancel() }
         StateStore(defaults: defaults).clearJournal()
         let crossed = try await boundaries.end()
         XCTAssertEqual(crossed, .init(isolation: 1, network: 0))
     }
 
-    func testCancelEndsTheMeasurement() {
-        let boundaries = GalleryBoundaries.begin(store: scratchStore())
+    /// `cancel()` really unregisters: a request made afterwards is no longer refused by the boundary. It goes to this
+    /// machine's own discard port (loopback: nothing leaves the simulator's host) and fails there.
+    func testCancelUnregistersTheNetworkBoundary() async throws {
+        let boundaries = GalleryBoundaries(measuring: scratchStore())
         XCTAssertTrue(boundaries.isRegistered)
         boundaries.cancel()
         XCTAssertFalse(boundaries.isRegistered)
         boundaries.cancel()
-        XCTAssertFalse(boundaries.isRegistered)
+        let before = GalleryNetworkBoundary.count
+        do {
+            _ = try await URLSession.shared.data(from: URL(string: "https://127.0.0.1:9/")!)
+            XCTFail("nothing listens on the discard port")
+        } catch {
+            XCTAssertNotEqual((error as? URLError)?.code, .notConnectedToInternet, "refused by the boundary: \(error)")
+        }
+        XCTAssertEqual(GalleryNetworkBoundary.count, before, "the boundary was still registered")
     }
 }

@@ -7,7 +7,9 @@ reused pid); the isolation interval is defined and ends after the store's deboun
 one measurement type that a plain test drives through a production `StateStore` save and a real `URLSession.shared`
 request; the isolation snapshot is two optional values, not a dictionary. r3 after round 2 (`reviewer: codex`, no
 blocker): the network boundary is unregistered on every exit of `testRenderGallery`; a test whose only pending write is
-the 0.5 s journal save, so removing the drain wait fails it.
+the 0.5 s journal save, so removing the drain wait fails it. Implementation review (`reviewer: codex`, no blocker):
+`cancel()` proven by a loopback request; the holder line asserted mid-run; the "only `KILL`" claim corrected; the
+`begin` factory replaced by the initializer.
 
 ## Problem, with evidence
 
@@ -53,11 +55,13 @@ The `lockf` wrapper stays (it is not what the issue asks to change; see Alternat
 - The locked run empties the file again when it ends, while `lockf` still holds the lock for it (so it can never erase
   a later holder's line): an `EXIT` trap set with the write covers the exits before the cleanup trap replaces it, and
   `cleanup` empties it as its last act before `exit`. A line therefore outlives its run only when the run was killed
-  with `KILL`.
+  with `KILL`, or by a second signal during its cleanup (the cleanup resets the signal traps, as before this plan, so a
+  second signal ends it at once; an `EXIT` trap set inside the cleanup is not run then, tried during the
+  implementation review). Either way the process is gone, so `lock_holder` below never names it.
 - `lock_holder` in the wrapper reads the first line; it is the holder only when it starts with `pid <n>` and that
   process is alive (`kill -0`). Otherwise it prints `holder not recorded` (the lock is held by something that wrote no
   line: an older copy of the script in another worktree, or a bare `lockf`; a line left by a killed run has a dead
-  pid). Residual, accepted: a run killed with `KILL` whose pid the system has since given to another process, while
+  pid). Residual, accepted: a run killed that way whose pid the system has since given to another process, while
   yet another run holds the lock without a line, is named wrongly; the message is a hint for a human, never used to
   signal or steal anything.
 - Messages (stderr), with the real wait:
@@ -74,7 +78,7 @@ The form is Chorelus's: `gallery: boundaries isolation=<n> network=<n>`.
   - `GalleryNetworkBoundary: URLProtocol`: while registered, counts and refuses (`URLError(.notConnectedToInternet)`)
     every http(s) request that reaches `URLSession.shared`. A session with its own configuration does not consult a
     registered protocol; the app has no `URLSession` at all (grep of `xFractal/`), which the comment says.
-  - `GalleryBoundaries`: one measurement of a run. `GalleryBoundaries.begin(store: UserDefaults)` registers the
+  - `GalleryBoundaries`: one measurement of a run. `GalleryBoundaries(measuring: UserDefaults)` registers the
     network boundary and reads the store's two production values (`StateStore.stateKey`, `StateStore.journalKey`: a
     struct of two `Data?`, no dictionary); `end()` waits 0.6 s on the main actor (the store's longest save debounce is
     0.5 s, `StateStore.saveJournalDebounced`), reads the two values again, unregisters, and returns the counters:
@@ -85,7 +89,7 @@ The form is Chorelus's: `gallery: boundaries isolation=<n> network=<n>`.
     0.6 s after the last one, so a debounced save a scenario scheduled lands inside it. Not seen, stated in the
     comment: a write that puts back the exact bytes, and a write later than the interval; the counter catches a
     leak, not an adversary.
-- `SnapshotGalleryTests.testRenderGallery`: `GalleryBoundaries.begin(store: .standard)` before the first scenario;
+- `SnapshotGalleryTests.testRenderGallery`: `GalleryBoundaries(measuring: .standard)` before the first scenario;
   after the manifest is written, prints the measurement's `line` and asserts both counters are zero. A `defer` right
   after `begin` calls the measurement's `cancel()` (unregisters the protocol; does nothing after `end()`), so a throw
   before `end()` never leaves the protocol registered for the tests that follow.
@@ -117,7 +121,9 @@ boxes of #10 are ticked when the pull request is opened.
 
 ## Test plan
 
-Red first, each test run against the unchanged code and seen failing.
+Red first, each test run against the unchanged code and seen failing, except the guards that pin what must not
+change (`test_check_without_skipped_cards_prints_no_skipped_line`, `test_full_import_prints_no_counts`), which pass
+before and after.
 
 `scripts/test_preview_gallery.py` (python unittest):
 - `test_check_names_each_skipped_card`: a manifest with two skipped entries; stdout has `CHECK OK [en]: 3 cards`, then
@@ -132,8 +138,9 @@ Red first, each test run against the unchanged code and seen failing.
 `${STUB_BOUNDARY-gallery: boundaries isolation=0 network=0}`):
 - `lock_held` (changed): the lock held by `lockf … sleep`, the lock file holding a line with a live pid: exit 75, both
   messages carry that line and the real wait (`XFRACTAL_SNAPSHOT_LOCK_WAIT=1` → `1 s`).
-- `lock_holder_cleared`: after a run that succeeds, one that fails in the build, `--shutdown`, and one ended by TERM,
-  the lock file is empty.
+- `lock_holder_cleared`: a run that succeeds, one that fails in the build and one that fails before it: the line
+  names the run while it runs (the stubs copy the lock file mid-run) and the file is empty afterwards; also empty
+  after `--shutdown`. One ended by TERM: `lock_names_running_run`.
 - `lock_holder_stale`: the lock held, the file holding a line whose pid is dead (and: an empty file): exit 75,
   `holder not recorded`, the stale line not printed.
 - `lock_names_running_run`: a pool run blocked in its test (`STUB_TEST_BLOCK`); a second run from a second scratch
@@ -159,9 +166,9 @@ Red first, each test run against the unchanged code and seen failing.
   violation reaching the printed counter through the measurement the real run uses; the script's rejection of such a
   string is the lifecycle tests' (`boundary_network`, `boundary_isolation`).
 - `testBoundaryLineCountsOneChangedValue`: a seeded store's `clearJournal()`: `isolation=1`.
-- `testCancelEndsTheMeasurement`: `begin`, `cancel()`: the measurement reports itself unregistered, and a second
-  `cancel()` does nothing. (No request is made to prove the unregistration: an unregistered request would go to the
-  real network.)
+- `testCancelUnregistersTheNetworkBoundary`: after `cancel()` (twice), a `URLSession.shared` request to
+  `https://127.0.0.1:9/` (this machine's discard port: nothing leaves the host) is no longer refused by the boundary
+  and its count does not rise.
 
 No new entity or field reaches a screen: the page (`index.html`) and the manifest are unchanged, so no scenario and no
 before/after image.

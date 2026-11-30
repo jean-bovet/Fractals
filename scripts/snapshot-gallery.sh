@@ -169,6 +169,8 @@ fi
 # The locked run names itself in the lock file (XFRACTAL_GALLERY_LOCKED is its path), for a run that waits: a separate
 # open, so the write does not touch lockf's lock. It empties the file when it ends, while lockf still holds the lock
 # for it, so it never erases a later holder's line: here for the exits before the cleanup trap, then in the cleanup.
+# A run ended by KILL, or by a second signal during its cleanup, leaves its line: its process is gone, so no later run
+# takes it for the holder (lock_holder above).
 forget_holder() { case "$XFRACTAL_GALLERY_LOCKED" in /*) : > "$XFRACTAL_GALLERY_LOCKED" 2>/dev/null || true ;; esac; }
 case "$XFRACTAL_GALLERY_LOCKED" in
     /*) printf 'pid %s · %s · since %s\n' "$$" "$ROOT" "$(date '+%Y-%m-%d %H:%M:%S')" > "$XFRACTAL_GALLERY_LOCKED" || true ;;

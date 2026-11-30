@@ -197,9 +197,9 @@ def do_import(source, partial, lang):
     if partial:
         # A partial import says what it brought and what it left: the cards of this run, and those of earlier imports
         # (a skipped card, or a new one no run has rendered yet, is neither).
-        kept = [e for e in manifest if e["slug"] not in rendered and not e.get("skipped")
-                and any((out / f"{e['slug']}{suffix}").is_file() for suffix in (".png", ".dark.png"))]
-        counts = f": {sum(e['slug'] in rendered for e in manifest)} card(s) rendered, {len(kept)} kept from earlier imports"
+        kept = sum(e["slug"] not in rendered and not e.get("skipped")
+                   and any((out / f"{e['slug']}{suffix}").is_file() for suffix in (".png", ".dark.png")) for e in manifest)
+        counts = f": {sum(e['slug'] in rendered for e in manifest)} card(s) rendered, {kept} kept from earlier imports"
     print(f"imported {len(pngs)} image(s) into {out}/{counts}")
 
 

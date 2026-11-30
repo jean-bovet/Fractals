@@ -38,6 +38,7 @@ PY
     cat > "$T/bin/xcrun" <<'STUB'
 #!/bin/bash
 echo "$*" >> "$STUB_LOG"
+[ -s "$XFRACTAL_SNAPSHOT_LOCK" ] && cp "$XFRACTAL_SNAPSHOT_LOCK" "$TMPDIR/lock.seen"   # the holder's line, mid-run
 [ "$1" = simctl ] || exit 99
 fails() { case ",$STUB_FAIL," in *",$1,"*) return 0 ;; esac; return 1; }
 add_other() {
@@ -105,6 +106,7 @@ STUB
     cat > "$T/bin/xcodebuild" <<'STUB'
 #!/bin/bash
 echo "xcodebuild $*" >> "$STUB_LOG"
+[ -s "$XFRACTAL_SNAPSHOT_LOCK" ] && cp "$XFRACTAL_SNAPSHOT_LOCK" "$TMPDIR/lock.seen"   # the holder's line, mid-run
 case "$1" in
     build-for-testing)
         [ -n "${STUB_BUILD_BLOCK:-}" ] && { echo $$ > "$TMPDIR/xcb.pid"; if [ -n "${STUB_IGNORE_TERM:-}" ]; then trap '' TERM; while :; do sleep 0.2; done; fi; exec sleep 60; }
@@ -558,16 +560,21 @@ lock_names_running_run() {
     expect lock_names_running_run "the first run cleared its line" lock_file_empty
 }
 
-# The holder's line is gone when a run ends, however it ends.
+# The holder's line is there while a run holds the lock (the stubs copy it mid-run) and gone when the run ends,
+# however it ends.
+lock_was_named() { grep -Eq "^pid [0-9]+ · $TREE · since " "$T/lock.seen"; }
 lock_holder_cleared() {
     pool_setup; gallery --no-open
-    expect lock_holder_cleared "after a run that succeeds" lock_file_empty
+    expect lock_holder_cleared "a run that succeeds: named while it ran" lock_was_named
+    expect lock_holder_cleared "a run that succeeds: cleared" lock_file_empty
     pool_setup; STUB_BUILD_FAIL=1 gallery --no-open
-    expect lock_holder_cleared "after a failed build" lock_file_empty
+    expect lock_holder_cleared "a failed build: named while it ran" lock_was_named
+    expect lock_holder_cleared "a failed build: cleared" lock_file_empty
     setup Booted boot-1; gallery --shutdown
-    expect lock_holder_cleared "after --shutdown" lock_file_empty
+    expect lock_holder_cleared "--shutdown: cleared" lock_file_empty
     setup Shutdown; STUB_NO_IDENT=1 gallery --no-open
-    expect lock_holder_cleared "after a failure before the build (fallback)" lock_file_empty
+    expect lock_holder_cleared "a failure before the build (fallback): named while it ran" lock_was_named
+    expect lock_holder_cleared "a failure before the build (fallback): cleared" lock_file_empty
 }
 
 failed_shutdown() {   # a failed shutdown keeps the marker and fails; the next --shutdown finishes the job

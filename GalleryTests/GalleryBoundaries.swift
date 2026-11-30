@@ -30,11 +30,11 @@ final class GalleryNetworkBoundary: URLProtocol {
 /// zero.
 ///
 /// - `isolation`: how many of the app's two saved values (`StateStore.stateKey`, `StateStore.journalKey`) differ in the
-///   measured store between `begin` and `end`. Every scenario has its own suite (`GalleryScenario.build`), so a change
+///   measured store between the start and `end`. Every scenario has its own suite (`GalleryScenario.build`), so a change
 ///   in `UserDefaults.standard` means a scenario, or the host app, wrote the real store.
 /// - `network`: the requests `GalleryNetworkBoundary` refused in between.
 ///
-/// The interval runs from `begin` to `drain` after `end()` is called: `StateStore` saves after a debounce (0.5 s at
+/// The interval runs from the initializer to `drain` after `end()` is called: `StateStore` saves after a debounce (0.5 s at
 /// most, `saveJournalDebounced`), so a save scheduled by the last scenario still lands inside it. Not seen: a write that
 /// puts back the exact bytes, and a write later than the interval. The counter catches a leak, not an adversary.
 @MainActor
@@ -64,14 +64,13 @@ final class GalleryBoundaries {
     /// False once `end()` or `cancel()` has unregistered the network boundary.
     private(set) var isRegistered = true
 
-    private init(store: UserDefaults) {
+    /// Begins the measurement: reads the store's two saved values and registers the network boundary.
+    init(measuring store: UserDefaults) {
         self.store = store
         before = Saved(store)
         requestsBefore = GalleryNetworkBoundary.count
         URLProtocol.registerClass(GalleryNetworkBoundary.self)
     }
-
-    static func begin(store: UserDefaults) -> GalleryBoundaries { GalleryBoundaries(store: store) }
 
     /// Waits for the pending saves, reads the counters and ends the measurement.
     func end() async throws -> Counters {
