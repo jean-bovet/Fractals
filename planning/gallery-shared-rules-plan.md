@@ -1,6 +1,6 @@
 # Preview gallery scripts: the shared rules (issue #10)
 
-Status: revision 3 (2026-11-30). Implemented on the branch `jean-bovet/langouste` (pull request for issue #10), not landed.
+Status: revision 3 (2026-11-30). Implemented on the branch `jean-bovet/fix-github-issue-10` (pull request for issue #10), not landed.
 
 Revisions: r2 after plan review round 1 (`reviewer: codex`): the holder line is cleared when the locked run ends (a
 reused pid); the isolation interval is defined and ends after the store's debounce; the boundary line is composed by
