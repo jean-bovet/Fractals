@@ -1,6 +1,13 @@
 # Preview gallery scripts: the shared rules (issue #10)
 
-Status: plan, revision 1 (2026-11-30). Not implemented.
+Status: plan, revision 3 (2026-11-30). Not implemented.
+
+Revisions: r2 after plan review round 1 (`reviewer: codex`): the holder line is cleared when the locked run ends (a
+reused pid); the isolation interval is defined and ends after the store's debounce; the boundary line is composed by
+one measurement type that a plain test drives through a production `StateStore` save and a real `URLSession.shared`
+request; the isolation snapshot is two optional values, not a dictionary. r3 after round 2 (`reviewer: codex`, no
+blocker): the network boundary is unregistered on every exit of `testRenderGallery`; a test whose only pending write is
+the 0.5 s journal save, so removing the drain wait fails it.
 
 ## Problem, with evidence
 
@@ -42,12 +49,17 @@ The `lockf` wrapper stays (it is not what the issue asks to change; see Alternat
   non-empty).
 - The locked run, as its first act after the `XFRACTAL_GALLERY_LOCKED` block, writes one line into the lock file:
   `pid <its pid> · <checkout root> · since <YYYY-MM-DD HH:MM:SS>` (`> "$XFRACTAL_GALLERY_LOCKED"`: a separate open,
-  the truncation does not touch `lockf`'s lock, and `lockf -k` keeps the file). Nothing removes it: the file lives in
-  the git directory, never in a checkout.
+  the truncation does not touch `lockf`'s lock, and `lockf -k` keeps the file).
+- The locked run empties the file again when it ends, while `lockf` still holds the lock for it (so it can never erase
+  a later holder's line): an `EXIT` trap set with the write covers the exits before the cleanup trap replaces it, and
+  `cleanup` empties it as its last act before `exit`. A line therefore outlives its run only when the run was killed
+  with `KILL`.
 - `lock_holder` in the wrapper reads the first line; it is the holder only when it starts with `pid <n>` and that
   process is alive (`kill -0`). Otherwise it prints `holder not recorded` (the lock is held by something that wrote no
-  line: an older copy of the script in another worktree, or a bare `lockf`; a line left by a finished run has a dead
-  pid).
+  line: an older copy of the script in another worktree, or a bare `lockf`; a line left by a killed run has a dead
+  pid). Residual, accepted: a run killed with `KILL` whose pid the system has since given to another process, while
+  yet another run holds the lock without a line, is named wrongly; the message is a hint for a human, never used to
+  signal or steal anything.
 - Messages (stderr), with the real wait:
   `snapshot-gallery: waiting for another gallery run (up to <wait> s): <holder>` and, with exit 75,
   `snapshot-gallery: another gallery run still holds the lock after <wait> s: <holder>` (the holder read again at
@@ -62,14 +74,21 @@ The form is Chorelus's: `gallery: boundaries isolation=<n> network=<n>`.
   - `GalleryNetworkBoundary: URLProtocol`: while registered, counts and refuses (`URLError(.notConnectedToInternet)`)
     every http(s) request that reaches `URLSession.shared`. A session with its own configuration does not consult a
     registered protocol; the app has no `URLSession` at all (grep of `xFractal/`), which the comment says.
-  - `GalleryIsolation.changedKeys(before:after:)`: pure; given two snapshots (`[String: Data?]`) of the app's real
-    store, the number of keys whose value differs. `GalleryIsolation.snapshot(_ defaults:)` reads the two production
-    keys (`StateStore.stateKey`, `StateStore.journalKey`). Every scenario has its own suite
-    (`GalleryScenario.build`), so a change of those keys in `UserDefaults.standard` during the renders means a
-    scenario (or the host app) wrote the real store.
-- `SnapshotGalleryTests.testRenderGallery`: registers the network boundary and snapshots `UserDefaults.standard` before
-  the first scenario; after the manifest is written, prints
-  `gallery: boundaries isolation=<changed keys> network=<requests since the start>` and asserts both are zero.
+  - `GalleryBoundaries`: one measurement of a run. `GalleryBoundaries.begin(store: UserDefaults)` registers the
+    network boundary and reads the store's two production values (`StateStore.stateKey`, `StateStore.journalKey`: a
+    struct of two `Data?`, no dictionary); `end()` waits 0.6 s on the main actor (the store's longest save debounce is
+    0.5 s, `StateStore.saveJournalDebounced`), reads the two values again, unregisters, and returns the counters:
+    `isolation` = how many of the two values differ (0, 1 or 2), `network` = requests refused since `begin`.
+    `line` formats them: `gallery: boundaries isolation=<n> network=<n>`. Every scenario has its own suite
+    (`GalleryScenario.build`), so a change of those values in `UserDefaults.standard` during the measured interval
+    means a scenario (or the host app) wrote the real store. The interval is `begin` (before the first scenario) to
+    0.6 s after the last one, so a debounced save a scenario scheduled lands inside it. Not seen, stated in the
+    comment: a write that puts back the exact bytes, and a write later than the interval; the counter catches a
+    leak, not an adversary.
+- `SnapshotGalleryTests.testRenderGallery`: `GalleryBoundaries.begin(store: .standard)` before the first scenario;
+  after the manifest is written, prints the measurement's `line` and asserts both counters are zero. A `defer` right
+  after `begin` calls the measurement's `cancel()` (unregisters the protocol; does nothing after `end()`), so a throw
+  before `end()` never leaves the protocol registered for the tests that follow.
 - `scripts/snapshot-gallery.sh`, after each language's test and before its import: the last `^gallery: boundaries`
   line of `test-<lang>.log` must be exactly `gallery: boundaries isolation=0 network=0`; otherwise
   `the boundary line 'gallery: boundaries isolation=0 network=0' is missing or a counter is not zero [<lang>]: <line or "no line">`
@@ -113,12 +132,13 @@ Red first, each test run against the unchanged code and seen failing.
 `${STUB_BOUNDARY-gallery: boundaries isolation=0 network=0}`):
 - `lock_held` (changed): the lock held by `lockf … sleep`, the lock file holding a line with a live pid: exit 75, both
   messages carry that line and the real wait (`XFRACTAL_SNAPSHOT_LOCK_WAIT=1` → `1 s`).
+- `lock_holder_cleared`: after a run that succeeds, one that fails in the build, `--shutdown`, and one ended by TERM,
+  the lock file is empty.
 - `lock_holder_stale`: the lock held, the file holding a line whose pid is dead (and: an empty file): exit 75,
   `holder not recorded`, the stale line not printed.
 - `lock_names_running_run`: a pool run blocked in its test (`STUB_TEST_BLOCK`); a second run from a second scratch
   tree with a 1 s wait exits 75 and names the first run's pid and tree; the first run, signalled, still cleans up.
-- `pool_run` (extended): the output has `[en] gallery: boundaries isolation=0 network=0`, no `network: none`; after the
-  run the lock file's first line is `pid … · <tree> · since …`.
+- `pool_run` (extended): the output has `[en] gallery: boundaries isolation=0 network=0`, no `network: none`.
 - `boundary_missing` (`STUB_BOUNDARY=""`), `boundary_network` (`network=2`), `boundary_isolation` (`isolation=1`),
   `boundary_malformed` (`gallery: boundaries network=0`), each with the pool: exit 1, the message names the line,
   no `imported`, no `CHECK OK`, the lease released once. `boundary_missing_fallback`: the same without the pool (the
@@ -127,12 +147,21 @@ Red first, each test run against the unchanged code and seen failing.
   `-testLanguage`): English imported, the run exits 1 at French.
 
 `GalleryTests/GalleryScenarioTests.swift` (plain tests, run with every gallery run, on the simulator):
-- `testChangedKeysCountsEachDifference`: equal snapshots 0; one value changed 1; a key added and one removed 2.
-- `testNetworkBoundaryCountsAndRefusesASharedSessionRequest`: with the protocol registered, a `URLSession.shared`
-  request to `http://gallery.invalid/` fails with `notConnectedToInternet` and the count rises by one; unregistered
-  afterwards. No packet leaves: the protocol answers.
-- `testIsolationSnapshotReadsTheProductionKeys`: a scratch suite with a state written under `StateStore.stateKey`:
-  the snapshot differs from the empty one by 1.
+- `testBoundaryLineIsZeroForARunThatCrossesNothing`: `begin` on a scratch suite, a scenario built and torn down
+  through `GalleryScenario.build` (its own suite), `end`: the line is `gallery: boundaries isolation=0 network=0`.
+- `testBoundaryLineCountsAProductionStoreSaveAndASharedSessionRequest`: `begin(store:)` on a scratch suite standing
+  in for the real store; a production `StateStore(defaults:)` on that same suite changes its state (the debounced
+  production save, no direct `set`), and a `URLSession.shared` request to `http://gallery.invalid/` is made (it fails
+  with `notConnectedToInternet`: the protocol answers, no packet leaves); `end()` returns
+  `gallery: boundaries isolation=1 network=1`, the very string `testRenderGallery` prints. This is the violation
+  reaching the printed counter through the measurement the real run uses; the script's rejection of that string is
+  the lifecycle tests' (`boundary_network`, `boundary_isolation`).
+- `testBoundaryWaitsForThePendingJournalSave`: a production `StateStore` on the measured suite changes its state and
+  `end()` is called at once, with both debounced saves still pending (state 0.2 s, journal 0.5 s): `isolation=2`.
+  Without the drain wait in `end()` the count is 0 and the test fails.
+- `testCancelEndsTheMeasurement`: `begin`, `cancel()`: the measurement reports itself unregistered, and a second
+  `cancel()` does nothing. (No request is made to prove the unregistration: an unregistered request would go to the
+  real network.)
 
 No new entity or field reaches a screen: the page (`index.html`) and the manifest are unchanged, so no scenario and no
 before/after image.

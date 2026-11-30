@@ -560,6 +560,57 @@ class FlagTests(GalleryTestCase):
         self.assertIn("the folded simulator cannot show this pose", figure)
         self.assertNotIn("folded-pose.png", figure)
 
+    def test_check_names_each_skipped_card(self):
+        manifest = [{**plain("Folded pose", "First group", "folded-pose"), "skipped": "the folded simulator cannot show this pose"},
+                    plain("Zeta screen", "Second group", "zeta-screen"),
+                    {**plain("Open pose", "First group", "open-pose"), "skipped": "no hinge here"}]
+        self.imported(manifest=manifest, only={"zeta-screen"})
+        done = self.check()
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        lines = done.stdout.splitlines()
+        ok = next(i for i, line in enumerate(lines) if line.startswith("CHECK OK [en]: 3 cards"))
+        self.assertEqual(lines[ok + 1:ok + 3], ["folded-pose skipped: the folded simulator cannot show this pose",
+                                                "open-pose skipped: no hinge here"])
+
+    def test_check_without_skipped_cards_prints_no_skipped_line(self):
+        self.imported()
+        done = self.check()
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertNotIn(" skipped: ", done.stdout)
+
+    def partial(self, *args, **kwargs):
+        done = self.run_script("--import", str(self.source(**kwargs)), "--partial", *args)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        return done.stdout.splitlines()[-1]
+
+    def test_partial_import_counts_rendered_and_kept(self):
+        self.imported()
+        last = self.partial(only={"mid-screen"}, name="p")
+        self.assertTrue(last.startswith("imported 2 image(s) into "), last)
+        self.assertTrue(last.endswith("/: 1 card(s) rendered, 2 kept from earlier imports"), last)
+
+    def test_partial_import_does_not_count_a_skipped_card_as_kept(self):
+        self.imported()
+        # Today's pass skips "zeta-screen": its earlier images go, and it is neither rendered nor kept.
+        today = [{**e, "skipped": "not on this pass"} if e["slug"] == "zeta-screen" else e for e in MANIFEST]
+        last = self.partial(manifest=today, only={"mid-screen"}, name="p")
+        self.assertTrue(last.endswith("/: 1 card(s) rendered, 1 kept from earlier imports"), last)
+
+    def test_partial_import_does_not_count_a_card_without_images_as_kept(self):
+        self.imported(manifest=MANIFEST[:2])
+        # "mid-screen" is new and not selected: listed in English, but there is nothing of it to keep.
+        last = self.partial(only={"zeta-screen"}, name="p")
+        self.assertTrue(last.endswith("/: 1 card(s) rendered, 1 kept from earlier imports"), last)
+
+    def test_first_partial_import_keeps_nothing(self):
+        last = self.partial("--lang", "fr", only={"mid-screen"})
+        self.assertTrue(last.endswith("/: 1 card(s) rendered, 0 kept from earlier imports"), last)
+
+    def test_full_import_prints_no_counts(self):
+        done = self.run_script("--import", str(self.source()))
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertTrue(done.stdout.splitlines()[-1].endswith("/previews/en/"), done.stdout)
+
     def test_imagery_waives_the_document_canvas_pair_rule(self):
         same = (Image(46, 100, gray(30)).stripes(0, 0, 46, 8), Image(46, 100, gray(28)).stripes(0, 0, 46, 8))
         done = self.flagged(images=same, documentCanvas=True, imagery=True)

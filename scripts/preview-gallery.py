@@ -19,6 +19,10 @@ exits 2 and writes nothing. An import keeps coverage.json.
 Every language, English included, lives in its own folder: previews/en/, previews/fr/, ... Nothing sits at the root of
 previews/ (previews/artwork/ holds the store artwork). An import replaces its own folder and never touches another.
 PREVIEW_GALLERY_OUT replaces previews/ (the contract tests).
+An import ends with `imported <n> image(s) into <dir>/`; a partial one adds `: <r> card(s) rendered, <k> kept from earlier
+imports` (the cards this run rendered, and the others that still have an image). --check ends with `CHECK OK [en]: <n>
+cards, ...` (every card of the page, the skipped ones counted in the parenthesis), then one line per skipped card,
+`<slug> skipped: <why>`.
 An English import also deletes the old layout's *.png, index.html and manifest.json at the root of previews/ (one-time cleanup).
 
 --check rebuilds the page first, then fails on: a scenario missing either image, a stray PNG no scenario expects, a
@@ -189,7 +193,14 @@ def do_import(source, partial, lang):
                     stale.unlink()
     (out / "manifest.json").write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")
     build_page(manifest, out, lang)
-    print(f"imported {len(pngs)} image(s) into {out}/")
+    counts = ""
+    if partial:
+        # A partial import says what it brought and what it left: the cards of this run, and those of earlier imports
+        # (a skipped card, or a new one no run has rendered yet, is neither).
+        kept = [e for e in manifest if e["slug"] not in rendered and not e.get("skipped")
+                and any((out / f"{e['slug']}{suffix}").is_file() for suffix in (".png", ".dark.png"))]
+        counts = f": {sum(e['slug'] in rendered for e in manifest)} card(s) rendered, {len(kept)} kept from earlier imports"
+    print(f"imported {len(pngs)} image(s) into {out}/{counts}")
 
 
 def build_page(manifest, out, lang):
@@ -632,6 +643,10 @@ def do_check(lang, measure=False, check_render_scale=True):
     print(f"CHECK OK [{lang}]: {len(manifest)} cards, light and dark complete and correctly rendered"
           + (f" ({len(skipped)} skipped, not rendered on this pass)" if skipped else "")
           + (" (measure mode: peek and sheet thresholds not enforced)" if measure else ""))
+    # Each skipped card on its own line, with its reason.
+    for e in manifest:
+        if e.get("skipped"):
+            print(f"{e['slug']} skipped: {e['skipped']}")
 
 
 def do_coverage_views():
