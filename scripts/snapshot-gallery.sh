@@ -21,7 +21,9 @@
 # --verbose        also print the test's per-render timing lines
 # --shutdown       fallback only: shut down the simulator this script booted, and nothing else; never creates or boots one
 #
-# One run at a time (a lock in the shared git directory, held across worktrees). The Mac stays awake for the whole run
+# One run at a time (a lock in the shared git directory, held across worktrees): a run that finds it held waits
+# XFRACTAL_SNAPSHOT_LOCK_WAIT seconds (600), then exits 75 naming the holder (`pid <n> · <checkout> · since <time>`, the
+# line the holding run wrote into the lock file; "holder not recorded" when it wrote none). The Mac stays awake for the whole run
 # (`caffeinate -dims`, released when the script ends).
 #
 # The simulator comes from the machine-wide pool when `simpool` and `buildlock` are on PATH: `simpool acquire --spec
@@ -124,8 +126,22 @@ if [ -z "${XFRACTAL_GALLERY_LOCKED:-}" ]; then
     [ -n "$COMMON" ] || COMMON="$ROOT/.build"
     LOCK="${XFRACTAL_SNAPSHOT_LOCK:-$COMMON/snapshot-gallery.lock}"
     mkdir -p "$(dirname "$LOCK")"
-    /usr/bin/lockf -k -s -t 0 "$LOCK" true || echo "snapshot-gallery: waiting for another gallery run (up to 10 minutes)" >&2
-    /usr/bin/lockf -k -t "${XFRACTAL_SNAPSHOT_LOCK_WAIT:-600}" "$LOCK" env XFRACTAL_GALLERY_LOCKED=1 "$ROOT/scripts/snapshot-gallery.sh" ${ARGS[@]+"${ARGS[@]}"} &
+    LOCK_WAIT="${XFRACTAL_SNAPSHOT_LOCK_WAIT:-600}"
+    # Who holds the lock: the line the locked run wrote into the lock file (below), when its process is still there.
+    # Anything else (an older copy of the script or a bare lockf, which write nothing; a line a killed run left) is
+    # "holder not recorded". A hint for whoever reads the message: nothing is ever signalled from it.
+    lock_holder() {
+        local line pid
+        line="$(head -n 1 "$LOCK" 2>/dev/null || true)"
+        case "$line" in
+            "pid "[0-9]*)
+                pid="${line#pid }"; pid="${pid%% *}"
+                case "$pid" in *[!0-9]*) ;; *) if kill -0 "$pid" 2>/dev/null; then echo "$line"; return 0; fi ;; esac ;;
+        esac
+        echo "holder not recorded"
+    }
+    /usr/bin/lockf -k -s -t 0 "$LOCK" true || echo "snapshot-gallery: waiting for another gallery run (up to $LOCK_WAIT s): $(lock_holder)" >&2
+    /usr/bin/lockf -k -t "$LOCK_WAIT" "$LOCK" env XFRACTAL_GALLERY_LOCKED="$LOCK" "$ROOT/scripts/snapshot-gallery.sh" ${ARGS[@]+"${ARGS[@]}"} &
     LOCKED=$!
     # lockf does not pass a signal on to the command it runs: signal that command (its child), and lockf ends with it.
     # A background child ignores SIGINT, so every initiating signal is forwarded as TERM; the wrapper then exits with the
@@ -141,10 +157,19 @@ if [ -z "${XFRACTAL_GALLERY_LOCKED:-}" ]; then
         AGAIN=0; wait "$LOCKED" || AGAIN=$?
         [ "$AGAIN" != 127 ] && STATUS=$AGAIN
     fi
-    [ "$STATUS" = 75 ] && echo "snapshot-gallery: another gallery run still holds the lock after 10 minutes" >&2
+    [ "$STATUS" = 75 ] && echo "snapshot-gallery: another gallery run still holds the lock after $LOCK_WAIT s: $(lock_holder)" >&2
     [ -n "$SIGSTATUS" ] && STATUS="$SIGSTATUS"
     exit "$STATUS"
 fi
+
+# The locked run names itself in the lock file (XFRACTAL_GALLERY_LOCKED is its path), for a run that waits: a separate
+# open, so the write does not touch lockf's lock. It empties the file when it ends, while lockf still holds the lock
+# for it, so it never erases a later holder's line: here for the exits before the cleanup trap, then in the cleanup.
+forget_holder() { case "$XFRACTAL_GALLERY_LOCKED" in /*) : > "$XFRACTAL_GALLERY_LOCKED" 2>/dev/null || true ;; esac; }
+case "$XFRACTAL_GALLERY_LOCKED" in
+    /*) printf 'pid %s · %s · since %s\n' "$$" "$ROOT" "$(date '+%Y-%m-%d %H:%M:%S')" > "$XFRACTAL_GALLERY_LOCKED" || true ;;
+esac
+trap forget_holder EXIT
 
 # The machine-wide simulator pool and build lock, when installed.
 POOL=0
@@ -344,6 +369,7 @@ cleanup() {
     fi
     # The logs of a failed run stay; the message names the directory.
     [ "$status" = 0 ] && rm -rf "$WORK"
+    forget_holder
     exit "$status"
 }
 trap cleanup EXIT

@@ -492,18 +492,76 @@ signalled_term_bootstatus_ignoring_term() { signalled TERM bootstatus ignore; }
 signalled_term_build_ignoring_term() { signalled TERM build ignore; }
 signalled_term_test_ignoring_term() { signalled TERM test ignore; }
 
+lock_file_empty() { [ -f "$XFRACTAL_SNAPSHOT_LOCK" ] && [ ! -s "$XFRACTAL_SNAPSHOT_LOCK" ]; }
+
+# The lock is held and its file names a live holder: the run waits the given time, then exits 75 naming it.
 lock_held() {
     setup Booted boot-2
     mkdir -p "$(dirname "$XFRACTAL_SNAPSHOT_LOCK")"
     /usr/bin/lockf -k "$XFRACTAL_SNAPSHOT_LOCK" sleep 5 &
     local holder=$!
     sleep 0.5
+    local line="pid $holder · /somewhere/else · since 2026-01-02 03:04:05"
+    echo "$line" > "$XFRACTAL_SNAPSHOT_LOCK"
     XFRACTAL_SNAPSHOT_LOCK_WAIT=1 gallery --no-open; local status=$?
     kill "$holder" 2>/dev/null; wait "$holder" 2>/dev/null
     expect lock_held "exits 75" [ "$status" = 75 ]
-    expect lock_held "said it waits" grep -q "waiting for another gallery run" "$T/out.log"
-    expect lock_held "said it still holds the lock" grep -q "still holds the lock" "$T/out.log"
+    expect lock_held "said it waits, for how long and for whom" grep -qx "snapshot-gallery: waiting for another gallery run (up to 1 s): $line" "$T/out.log"
+    expect lock_held "said who still holds the lock" grep -qx "snapshot-gallery: another gallery run still holds the lock after 1 s: $line" "$T/out.log"
     expect lock_held "touched nothing" not_called xcodebuild
+}
+
+# The lock is held by something that recorded nothing (an older script, a bare lockf): a line left by a process that
+# is gone is not the holder, nor is an empty file.
+lock_holder_stale() {
+    local content gone
+    true & gone=$!; wait "$gone"
+    for content in "pid $gone · /a/finished/run · since 2026-01-02 03:04:05" "" "not a holder line"; do
+        setup Booted boot-2
+        mkdir -p "$(dirname "$XFRACTAL_SNAPSHOT_LOCK")"
+        /usr/bin/lockf -k "$XFRACTAL_SNAPSHOT_LOCK" sleep 5 &
+        local holder=$!
+        sleep 0.5
+        printf '%s' "${content:+$content
+}" > "$XFRACTAL_SNAPSHOT_LOCK"
+        XFRACTAL_SNAPSHOT_LOCK_WAIT=1 gallery --no-open; local status=$?
+        kill "$holder" 2>/dev/null; wait "$holder" 2>/dev/null
+        expect lock_holder_stale "'${content%% ·*}': exits 75" [ "$status" = 75 ]
+        expect lock_holder_stale "'${content%% ·*}': the holder is not recorded" grep -qx "snapshot-gallery: another gallery run still holds the lock after 1 s: holder not recorded" "$T/out.log"
+        expect lock_holder_stale "'${content%% ·*}': the stale line is not shown" bash -c '! grep -q "finished/run\|not a holder line" "$0"' "$T/out.log"
+    done
+}
+
+# A run that renders holds the lock: a second run names its process and checkout, and the first one, ended by TERM,
+# still cleans up and clears its line.
+lock_names_running_run() {
+    pool_setup
+    STUB_TEST_BLOCK=1 "$TREE/scripts/snapshot-gallery.sh" --no-open > "$T/first.log" 2>&1 &
+    local first=$! i
+    for i in $(seq 1 100); do [ -s "$T/xcb.pid" ] && break; sleep 0.1; done
+    local recorded; recorded="$(sed -n 's/^pid \([0-9]*\) .*/\1/p' "$XFRACTAL_SNAPSHOT_LOCK")"
+    expect lock_names_running_run "the lock file names a live process" bash -c '[ -n "$0" ] && kill -0 "$0"' "$recorded"
+    XFRACTAL_SNAPSHOT_LOCK_WAIT=1 gallery --no-open; local status=$?
+    expect lock_names_running_run "the second run exits 75" [ "$status" = 75 ]
+    expect lock_names_running_run "it names the first run's process, checkout and start" \
+        grep -Eq "^snapshot-gallery: another gallery run still holds the lock after 1 s: pid $recorded · $TREE · since [0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}\$" "$T/out.log"
+    expect lock_names_running_run "the second run leased nothing" [ "$(grep -c "^simpool acquire" "$STUB_LOG")" = 1 ]
+    kill -TERM "$first"; wait "$first"; status=$?
+    expect lock_names_running_run "the first run exits 143" [ "$status" = 143 ]
+    expect lock_names_running_run "the first run released its lease" called "simpool release $POOL_UDID"
+    expect lock_names_running_run "the first run cleared its line" lock_file_empty
+}
+
+# The holder's line is gone when a run ends, however it ends.
+lock_holder_cleared() {
+    pool_setup; gallery --no-open
+    expect lock_holder_cleared "after a run that succeeds" lock_file_empty
+    pool_setup; STUB_BUILD_FAIL=1 gallery --no-open
+    expect lock_holder_cleared "after a failed build" lock_file_empty
+    setup Booted boot-1; gallery --shutdown
+    expect lock_holder_cleared "after --shutdown" lock_file_empty
+    setup Shutdown; STUB_NO_IDENT=1 gallery --no-open
+    expect lock_holder_cleared "after a failure before the build (fallback)" lock_file_empty
 }
 
 failed_shutdown() {   # a failed shutdown keeps the marker and fails; the next --shutdown finishes the job
@@ -749,7 +807,7 @@ stale_marker borrowed borrowed_run owned no_create keep_booted owned_run given_u
 appears_before_boot appears_before_build appears_before_test build_fails test_fails import_fails check_fails
 interrupted_readiness signalled_int_bootstatus signalled_int_build signalled_int_test signalled_term_bootstatus signalled_term_build
 signalled_term_test signalled_hup_bootstatus signalled_hup_build signalled_hup_test signalled_term_bootstatus_ignoring_term
-signalled_term_build_ignoring_term signalled_term_test_ignoring_term lock_held failed_shutdown failed_final_shutdown generates_project
+signalled_term_build_ignoring_term signalled_term_test_ignoring_term lock_held lock_holder_stale lock_names_running_run lock_holder_cleared failed_shutdown failed_final_shutdown generates_project
 $POOL_CASES"
 for c in ${@:-$ALL}; do
     if declare -F "$c" > /dev/null; then "$c"; else echo "FAIL unknown case: $c"; FAILED=1; fi
