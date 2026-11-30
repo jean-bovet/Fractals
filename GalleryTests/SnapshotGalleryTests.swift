@@ -4,6 +4,8 @@ import XCTest
 /// Renders every gallery scenario, light and dark, into XFRACTAL_SNAPSHOT_DIR (`<slug>.png`, `<slug>.dark.png`,
 /// `manifest.json`). Skipped unless the variable is set, so normal runs and Xcode Cloud skip it.
 /// XFRACTAL_SNAPSHOT_ONLY filters by comma-separated substrings of names or slugs.
+/// The run ends with its boundary line, `gallery: boundaries isolation=<n> network=<n>` (`GalleryBoundaries`), which
+/// scripts/snapshot-gallery.sh requires with both counters at zero.
 @MainActor
 final class SnapshotGalleryTests: XCTestCase {
     private struct ManifestEntry: Encodable {
@@ -72,6 +74,10 @@ final class SnapshotGalleryTests: XCTestCase {
         if let problem = try await Self.duoPassProblem() { throw GalleryFailure(problem) }
         try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
 
+        // The boundary line's measurement: the app's real store and the shared URL session, from here to the line.
+        let boundaries = GalleryBoundaries.begin(store: .standard)
+        defer { boundaries.cancel() }
+
         var entries: [ManifestEntry] = []
         var readyTimes: [Int] = []
         var redraws = 0
@@ -130,6 +136,10 @@ final class SnapshotGalleryTests: XCTestCase {
         let summary = sorted.isEmpty ? "none" : "min \(sorted.first!) median \(sorted[sorted.count / 2]) max \(sorted.last!)"
         print("gallery: \(rendered) scenario images, redraws \(redraws), ready ms \(summary)")
         XCTAssertEqual(redraws, 0, "redraws are a finding to explain")
+        // The boundary line: scripts/snapshot-gallery.sh fails the run when it is missing or a counter is not zero.
+        let crossed = try await boundaries.end()
+        print(crossed.line)
+        XCTAssertEqual(crossed, .init(isolation: 0, network: 0), "a scenario wrote the app's real store or reached the network")
     }
 
     /// Renders every `GalleryFixtures.artwork` into XFRACTAL_ARTWORK_DIR (`<name>.png`, opaque). Skipped unless set.

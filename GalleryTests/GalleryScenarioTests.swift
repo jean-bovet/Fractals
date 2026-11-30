@@ -652,4 +652,68 @@ final class GalleryScenarioTests: XCTestCase {
         XCTAssertTrue(visible.contains(rows.last.insetBy(dx: 1, dy: 1)), "the last row")
         XCTAssertLessThan(rows.presets.maxY, rows.last.minY, "presets above the journal actions")
     }
+
+    // MARK: boundary line
+
+    /// A scratch suite standing in for the app's real store, removed afterwards.
+    private func scratchStore() -> UserDefaults {
+        let name = "boundaries-\(UUID().uuidString)"
+        addTeardownBlock { UserDefaults.standard.removePersistentDomain(forName: name) }
+        return UserDefaults(suiteName: name)!
+    }
+
+    /// A scenario built the production way lives in its own suite: the measured store and the network stay untouched.
+    func testBoundaryLineIsZeroForARunThatCrossesNothing() async throws {
+        let boundaries = GalleryBoundaries.begin(store: scratchStore())
+        let built = GalleryScenarios.scenario("board-mandelbrot-first-launch").build(.light)
+        built.store.switchType(to: .julia)
+        built.store.enterBackground()
+        built.defaults.removePersistentDomain(forName: built.suiteName)
+        let crossed = try await boundaries.end()
+        XCTAssertEqual(crossed.line, "gallery: boundaries isolation=0 network=0")
+        XCTAssertFalse(boundaries.isRegistered)
+    }
+
+    /// The production store saving into the measured store, and a request on the shared session: both reach the line.
+    /// `end()` is called with both debounced saves still pending (state 0.2 s, journal 0.5 s): without its wait the
+    /// count would be 0.
+    func testBoundaryLineCountsPendingProductionSavesAndASharedSessionRequest() async throws {
+        let defaults = scratchStore()
+        let boundaries = GalleryBoundaries.begin(store: defaults)
+        defer { boundaries.cancel() }
+        let store = StateStore(defaults: defaults)
+        do {
+            _ = try await URLSession.shared.data(from: URL(string: "https://gallery.invalid/")!)
+            XCTFail("the request was not refused")
+        } catch {
+            XCTAssertEqual((error as? URLError)?.code, .notConnectedToInternet, "\(error)")
+        }
+        store.switchType(to: .julia)
+        XCTAssertNil(defaults.data(forKey: StateStore.stateKey), "the save is debounced: nothing written yet")
+        let crossed = try await boundaries.end()
+        XCTAssertEqual(crossed.line, "gallery: boundaries isolation=2 network=1")
+    }
+
+    /// One of the two saved values changing counts one.
+    func testBoundaryLineCountsOneChangedValue() async throws {
+        let defaults = scratchStore()
+        let seeded = StateStore(defaults: defaults)
+        seeded.switchType(to: .julia)
+        seeded.enterBackground()
+        XCTAssertNotNil(defaults.data(forKey: StateStore.journalKey))
+        let boundaries = GalleryBoundaries.begin(store: defaults)
+        defer { boundaries.cancel() }
+        StateStore(defaults: defaults).clearJournal()
+        let crossed = try await boundaries.end()
+        XCTAssertEqual(crossed, .init(isolation: 1, network: 0))
+    }
+
+    func testCancelEndsTheMeasurement() {
+        let boundaries = GalleryBoundaries.begin(store: scratchStore())
+        XCTAssertTrue(boundaries.isRegistered)
+        boundaries.cancel()
+        XCTAssertFalse(boundaries.isRegistered)
+        boundaries.cancel()
+        XCTAssertFalse(boundaries.isRegistered)
+    }
 }

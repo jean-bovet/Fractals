@@ -21,7 +21,8 @@ setup() {   # $1 = state ("Booted"|"Shutdown"|"missing"), $2 = lastBootedAt
         PREVIEW_GALLERY_OUT="$T/previews"
     unset STUB_OTHER_GONE_AFTER STUB_OTHER_AFTER STUB_PGREP STUB_LSTART STUB_NO_IDENT STUB_OTHER_ON_BOOTSTATUS \
         STUB_BOOTSTATUS_BLOCK STUB_BUILD_BLOCK STUB_TEST_BLOCK STUB_BUILD_FAIL STUB_TEST_MODE STUB_OTHER_DURING_BUILD \
-        STUB_IDENT_AFTER STUB_BOOT_NOOP STUB_SHUTDOWN_FAIL_AFTER_TEST STUB_IGNORE_TERM STUB_ACQUIRE_FAIL STUB_ACQUIRE_BLOCK
+        STUB_IDENT_AFTER STUB_BOOT_NOOP STUB_SHUTDOWN_FAIL_AFTER_TEST STUB_IGNORE_TERM STUB_ACQUIRE_FAIL STUB_ACQUIRE_BLOCK \
+        STUB_BOUNDARY STUB_BOUNDARY_en STUB_BOUNDARY_fr
     : > "$STUB_LOG"
     if [ "$1" = missing ]; then
         echo '{"devices": {"iOS 27.0": []}}' > "$STUB_STATE"
@@ -127,6 +128,11 @@ PY
                       echo '[{"name":"A","group":"G","slug":"a","size":{"w":4,"h":4},"points":[4,4],"scale":2,"kinds":[]}]' > "$TEST_RUNNER_XFRACTAL_SNAPSHOT_DIR/manifest.json" ;;
             *) mkdir -p "$TEST_RUNNER_XFRACTAL_SNAPSHOT_DIR"; echo '[]' > "$TEST_RUNNER_XFRACTAL_SNAPSHOT_DIR/manifest.json" ;;
         esac
+        # The test's boundary line: STUB_BOUNDARY replaces it (empty: none), STUB_BOUNDARY_<lang> for one language's run.
+        lang=""; prev=""
+        for arg in "$@"; do [ "$prev" = -testLanguage ] && lang="$arg"; prev="$arg"; done
+        per="STUB_BOUNDARY_$lang"
+        if [ -n "${!per+set}" ]; then echo "${!per}"; else echo "${STUB_BOUNDARY-gallery: boundaries isolation=0 network=0}"; fi
         exit 0 ;;
 esac
 exit 0
@@ -356,7 +362,7 @@ owned_run() {   # a normal run on a shut-down simulator: boots it, runs, shuts i
     expect owned_run "one device, no parallel testing" called "parallel-testing-enabled NO"
     expect owned_run "shut down its own boot" called "simctl shutdown $UDID"
     expect owned_run "marker removed" marker_absent
-    expect owned_run "network: none is printed" grep -q "network: none" "$T/out.log"
+    expect owned_run "the boundary line is printed" grep -qx "\[en\] gallery: boundaries isolation=0 network=0" "$T/out.log"
     expect owned_run "kept the Mac awake for its own lifetime" called "caffeinate -dims -w "
     expect owned_run "one caffeinate, not one per locked process" [ "$(grep -c "^caffeinate " "$STUB_LOG")" = 1 ]
 }
@@ -622,6 +628,8 @@ pool_run() {
     expect pool_run "released the lease" called "simpool release $POOL_UDID --app ch.arizonasoftware.xfractal"
     expect pool_run "released after the test" bash -c 'grep -n "test-without-building\|simpool release" "$0" | tail -1 | grep -q "simpool release"' "$STUB_LOG"
     expect pool_run "kept the Mac awake for its own lifetime" called "caffeinate -dims -w "
+    expect pool_run "printed the boundary line" grep -qx "\[en\] gallery: boundaries isolation=0 network=0" "$T/out.log"
+    expect pool_run "no fixed network line" bash -c '! grep -q "^network: none" "$0"' "$T/out.log"
     no_simctl_lifecycle pool_run
 }
 
@@ -766,6 +774,45 @@ pool_test_fails() { pool_setup; STUB_TEST_MODE=fail gallery --no-open; pool_fail
 pool_check_fails() { pool_setup; STUB_TEST_MODE=badcheck gallery --no-open; pool_failed_expects pool_check_fails $?
     expect pool_check_fails "said CHECK FAILED" grep -q "CHECK FAILED" "$T/out.log"; }
 
+# --- the boundary line: required, with every counter at zero, before anything is imported ---
+
+boundary_refused() {   # $1 = case, $2 = the line the test printed ("" = none), $3 = what the message shows
+    local name="$1" status
+    pool_setup
+    STUB_BOUNDARY="$2" gallery --no-open; status=$?
+    expect "$name" "exits 1" [ "$status" = 1 ]
+    expect "$name" "names the line" grep -q "the boundary line 'gallery: boundaries isolation=0 network=0' is missing or a counter is not zero \[en\]: $3 (log: " "$T/out.log"
+    expect "$name" "nothing imported" bash -c '! grep -q "^imported " "$0"' "$T/out.log"
+    expect "$name" "no CHECK OK" bash -c '! grep -q "CHECK OK" "$0"' "$T/out.log"
+    expect "$name" "no gallery written" [ ! -e "$T/previews/en/manifest.json" ]
+    expect "$name" "lease released once" [ "$(grep -c "^simpool release $POOL_UDID" "$STUB_LOG")" = 1 ]
+}
+boundary_missing() { boundary_refused boundary_missing "" "no line"; }
+boundary_network() { boundary_refused boundary_network "gallery: boundaries isolation=0 network=2" "gallery: boundaries isolation=0 network=2"; }
+boundary_isolation() { boundary_refused boundary_isolation "gallery: boundaries isolation=1 network=0" "gallery: boundaries isolation=1 network=0"; }
+boundary_malformed() { boundary_refused boundary_malformed "gallery: boundaries network=0" "gallery: boundaries network=0"; }
+boundary_trailing() { boundary_refused boundary_trailing "gallery: boundaries isolation=0 network=0 extra=1" "gallery: boundaries isolation=0 network=0 extra=1"; }
+
+boundary_missing_fallback() {   # without the pool: the same gate, and the script's own boot is shut down
+    setup Shutdown
+    STUB_BOUNDARY="" gallery --no-open; local status=$?
+    expect boundary_missing_fallback "exits 1" [ "$status" = 1 ]
+    expect boundary_missing_fallback "names the missing line" grep -q "is missing or a counter is not zero \[en\]: no line" "$T/out.log"
+    expect boundary_missing_fallback "nothing imported" bash -c '! grep -q "^imported " "$0"' "$T/out.log"
+    expect boundary_missing_fallback "its boot was shut down" called "simctl shutdown $UDID"
+}
+
+boundary_per_language() {   # each language's run is gated: English passes and is imported, French has no line
+    pool_setup
+    STUB_BOUNDARY_fr="" gallery --no-open --only x --lang en,fr; local status=$?
+    expect boundary_per_language "exits 1" [ "$status" = 1 ]
+    expect boundary_per_language "English passed its gate" grep -qx "\[en\] gallery: boundaries isolation=0 network=0" "$T/out.log"
+    expect boundary_per_language "English was imported" [ -e "$T/previews/en/manifest.json" ]
+    expect boundary_per_language "French is refused" grep -q "is missing or a counter is not zero \[fr\]: no line" "$T/out.log"
+    expect boundary_per_language "French was not imported" [ ! -e "$T/previews/fr" ]
+    expect boundary_per_language "lease released once" [ "$(grep -c "^simpool release $POOL_UDID" "$STUB_LOG")" = 1 ]
+}
+
 pool_signalled() {   # $1 = signal, $2 = phase (acquire|build|test)
     local sig="$1" phase="$2" want block pidfile name="pool_signalled_$(echo "$1" | tr A-Z a-z)_$2"
     case "$sig" in INT) want=130 ;; TERM) want=143 ;; HUP) want=129 ;; esac
@@ -800,7 +847,8 @@ pool_signalled_hup_test() { pool_signalled HUP test; }
 
 POOL_CASES="pool_run pool_opens_the_en_page pool_given_udid pool_ipad pool_duo pool_unknown_device pool_french pool_regions pool_unknown_language pool_language_needs_only pool_keep_booted pool_stale_marker pool_acquire_fails pool_build_fails pool_test_fails pool_check_fails
 pool_signalled_int_acquire pool_signalled_int_build pool_signalled_int_test pool_signalled_term_build pool_signalled_term_test
-pool_signalled_hup_test"
+pool_signalled_hup_test boundary_missing boundary_network boundary_isolation boundary_malformed boundary_trailing boundary_missing_fallback
+boundary_per_language"
 
 ALL="pending_marker interrupted_retry delayed_identity boot_not_booted fallback_identity identity_source_change
 stale_marker borrowed borrowed_run owned no_create keep_booted owned_run given_udid failed_list_shutdown failed_list_run waits_for_other

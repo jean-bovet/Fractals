@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build and check the xFractal preview gallery (planning/gallery-scenarios-plan.md).
+r"""Build and check the xFractal preview gallery (planning/gallery-scenarios-plan.md).
 
 The snapshot test (GalleryTests/SnapshotGalleryTests) writes `<slug>.png`, `<slug>.dark.png` and `manifest.json` into a
 directory; this script imports them into previews/<lang>/ (gitignored) and builds previews/<lang>/index.html: one card per scenario

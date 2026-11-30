@@ -42,6 +42,10 @@
 # "none". INT, TERM and HUP run the same cleanup (owned work stopped: TERM, then KILL after XFRACTAL_SNAPSHOT_KILL_GRACE
 # seconds, 10 by default; owned boot shut down) and exit 130, 143 and 129.
 #
+# The snapshot test ends with its boundary line, `gallery: boundaries isolation=0 network=0` (GalleryBoundaries: the
+# app's real saved state untouched, no request on the shared URL session). A run whose log lacks it, or whose line has
+# a counter that is not zero, fails before anything is imported.
+#
 # DerivedData is persistent (XFRACTAL_SNAPSHOT_DD, default ~/Library/Developer/Xcode/DerivedData/xFractal-snapshots):
 # build-for-testing is incremental. The whole gallery target runs, so its plain tests gate every render.
 # The Xcode project is generated (XcodeGen) when it is missing or older than project.yml.
@@ -466,6 +470,14 @@ for lang in "${LANGS[@]}"; do
              echo "snapshot test failed [$lang] (log: $WORK/test-$lang.log)" >&2; exit 1; }
     T_TEST1=$(now)
     grep -E "^gallery: [0-9]+ scenario" "$WORK/test-$lang.log" | sed "s/^/[$lang] /" || true
+    # The boundary line is a gate, not a note: the test's last one must be there with every counter at zero (the test
+    # asserts the same; this keeps the script's gate independent of it). Nothing is imported otherwise.
+    BOUNDARY="$(grep -E "^gallery: boundaries" "$WORK/test-$lang.log" | tail -1 || true)"
+    if [ "$BOUNDARY" != "gallery: boundaries isolation=0 network=0" ]; then
+        echo "the boundary line 'gallery: boundaries isolation=0 network=0' is missing or a counter is not zero [$lang]: ${BOUNDARY:-no line} (log: $WORK/test-$lang.log)" >&2
+        exit 1
+    fi
+    echo "[$lang] $BOUNDARY"
     grep -E "^gallery: artwork " "$WORK/test-$lang.log" | sed "s/^/[$lang] /" || true
     ARTWORK_DIR=""    # the artwork has no text: one language renders it
     [ "$VERBOSE" = 1 ] && { grep -E '^gallery: [a-z0-9-]+ (light|dark) ' "$WORK/test-$lang.log" | sed "s/^/[$lang] /" || true; }
@@ -481,7 +493,6 @@ for lang in "${LANGS[@]}"; do
     fi
 done
 
-echo "network: none"    # the iOS app has no network client
 echo "timings: boot $(elapsed "$T_BOOT0" "$T_BOOT1"), build $(elapsed "$T_BUILD0" "$T_BUILD1"), total $(elapsed "$T0" "$(now)")"
 [ "$OPEN_PAGE" = 1 ] && open "$FIRST_PAGE"
 exit 0
