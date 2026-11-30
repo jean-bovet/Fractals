@@ -61,11 +61,14 @@ Store screenshots.
 Adopted. xFractal never had `#Preview`s: the gallery is the only way to see the screens without running the app. Never add
 a `#Preview` to the app.
 
-Not yet in this repo's scripts (owed; never claim them in a report): the done line prints
-`(<k> skipped, not rendered on this pass)` instead of each skipped card as `<slug> skipped: <why>`, and no count of
-cards rendered and kept after a partial import (read the reasons on the page or in `manifest.json`); a lock wait that
-times out exits 75 without naming the holder; the gallery test prints no `gallery: boundaries …` line, and the
-script's `network: none` is a fixed line (the iOS app has no network client), not a counter the run gates on.
+The shared rules' done lines, lock holder and boundary line are in this repo's scripts (issue #10,
+`planning/gallery-shared-rules-plan.md`): `CHECK OK` is followed by one `<slug> skipped: <why>` line per skipped card,
+and an `--only` run's import line ends `: <r> card(s) rendered, <k> kept from earlier imports`; a lock wait that
+times out exits 75 naming the holder (`pid <n> · <checkout> · since <time>`, or `holder not recorded` when the holder
+wrote no line: an older copy of the script, a bare `lockf`); the gallery test ends with
+`gallery: boundaries isolation=<n> network=<n>` (`GalleryTests/GalleryBoundaries.swift`: `isolation` counts the app's
+two saved values changed in the real `UserDefaults.standard`, `network` the requests that reached `URLSession.shared`,
+each refused), and the script fails the run before the import unless the line is there with both counters at zero.
 
 ## Run: `scripts/snapshot-gallery.sh`
 
@@ -79,8 +82,9 @@ scripts/snapshot-gallery.sh --no-open           # do not open the page (agents, 
 
 - **Done = `CHECK OK [en]: <n> cards, light and dark complete and correctly lit`**, then each skipped card as
   `<slug> skipped: <why>`, and after a partial import how many cards it rendered and how many were kept from earlier
-  imports (xFractal's script prints `CHECK OK [en]: <n> cards, light and dark complete and correctly rendered`, then
-  `(<k> skipped, not rendered on this pass)`: see Status). Then read the new or changed PNGs in both appearances (see Report). `simpool status` shows nothing
+  imports (xFractal's script prints `CHECK OK [en]: <n> cards, light and dark complete and correctly rendered
+  (<k> skipped, not rendered on this pass)`, `<n>` counting every card of the page, then the skipped lines; the
+  rendered and kept counts are on the `imported …` line above it). Then read the new or changed PNGs in both appearances (see Report). `simpool status` shows nothing
   leased by the run.
 - **A fresh checkout needs one full run first**: `--check` covers every scenario, so an `--only` run fails until a
   full gallery exists.
@@ -113,8 +117,9 @@ booted and shut down by the script, marker `${TMPDIR}/xfractal-snapshot-gallery.
 `--keep-booted` and `--shutdown` apply to it only (with the pool they do nothing).
 
 Lifecycle (tested by `scripts/test_snapshot_gallery.sh` with stub `xcrun`, `xcodebuild`, `simpool` and `buildlock`, PATH
-limited to the stubs and the system directories): one run at a time (`lockf` in the shared git directory, 10 minutes, then
-exit 75); with the pool, the lease is released on success, failure and every signal, an interrupted `simpool acquire` is
+limited to the stubs and the system directories): one run at a time (`lockf` in the shared git directory, 10 minutes
+(`XFRACTAL_SNAPSHOT_LOCK_WAIT` seconds), then exit 75 naming the holder; the holding run writes its line into the lock
+file and empties it when it ends); the boundary line required with both counters at zero before each language's import; with the pool, the lease is released on success, failure and every signal, an interrupted `simpool acquire` is
 stopped, and no `simctl` lifecycle call is made; in the fallback, one simulator at a time (waits at the start, fails if another
 one appears right before the boot, the build or the test), an ownership marker (`pending`, then the boot's identity), a failed
 `simctl list` fails the run, a failed final shutdown keeps the marker and fails the run; in both, every child tracked and
@@ -229,7 +234,7 @@ One entry in the scenario list, and nothing in the app:
      command it runs: use `-w $$`, or re-exec the script under it and test the signal path.
    - **Boundary line**: the gallery test prints its isolation and network counters (`gallery: boundaries …`,
      `network: …`); the script fails the run when the line is missing or a counter is not zero, so the report's
-     network-call count is a gate, not a note (not yet in xFractal's script: see Status).
+     network-call count is a gate, not a note (xFractal: `gallery: boundaries isolation=0 network=0`, see Status).
    - **Lifecycle tests**: `scripts/test_snapshot_gallery.sh` runs the script against stubs of `simpool`,
      `buildlock`, `xcodebuild` and `xcrun`, with PATH limited to the stubs and the system directories (no real
      pool, build slot or simulator), and proves the lease is released on success, on a failed acquire, build,

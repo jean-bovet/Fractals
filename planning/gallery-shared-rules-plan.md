@@ -1,6 +1,6 @@
 # Preview gallery scripts: the shared rules (issue #10)
 
-Status: plan, revision 3 (2026-11-30). Not implemented.
+Status: revision 3 (2026-11-30). Implemented on the branch `jean-bovet/langouste` (pull request for issue #10), not landed.
 
 Revisions: r2 after plan review round 1 (`reviewer: codex`): the holder line is cleared when the locked run ends (a
 reused pid); the isolation interval is defined and ends after the store's debounce; the boundary line is composed by
@@ -140,25 +140,25 @@ Red first, each test run against the unchanged code and seen failing.
   tree with a 1 s wait exits 75 and names the first run's pid and tree; the first run, signalled, still cleans up.
 - `pool_run` (extended): the output has `[en] gallery: boundaries isolation=0 network=0`, no `network: none`.
 - `boundary_missing` (`STUB_BOUNDARY=""`), `boundary_network` (`network=2`), `boundary_isolation` (`isolation=1`),
-  `boundary_malformed` (`gallery: boundaries network=0`), each with the pool: exit 1, the message names the line,
+  `boundary_malformed` (`gallery: boundaries network=0`), `boundary_trailing` (a third counter), each with the pool: exit 1, the message names the line,
   no `imported`, no `CHECK OK`, the lease released once. `boundary_missing_fallback`: the same without the pool (the
   simulator is shut down).
 - `boundary_per_language`: `--only x --lang en,fr` with the line missing only in the French run (the stub reads
   `-testLanguage`): English imported, the run exits 1 at French.
 
 `GalleryTests/GalleryScenarioTests.swift` (plain tests, run with every gallery run, on the simulator):
-- `testBoundaryLineIsZeroForARunThatCrossesNothing`: `begin` on a scratch suite, a scenario built and torn down
-  through `GalleryScenario.build` (its own suite), `end`: the line is `gallery: boundaries isolation=0 network=0`.
-- `testBoundaryLineCountsAProductionStoreSaveAndASharedSessionRequest`: `begin(store:)` on a scratch suite standing
-  in for the real store; a production `StateStore(defaults:)` on that same suite changes its state (the debounced
-  production save, no direct `set`), and a `URLSession.shared` request to `http://gallery.invalid/` is made (it fails
-  with `notConnectedToInternet`: the protocol answers, no packet leaves); `end()` returns
-  `gallery: boundaries isolation=1 network=1`, the very string `testRenderGallery` prints. This is the violation
-  reaching the printed counter through the measurement the real run uses; the script's rejection of that string is
-  the lifecycle tests' (`boundary_network`, `boundary_isolation`).
-- `testBoundaryWaitsForThePendingJournalSave`: a production `StateStore` on the measured suite changes its state and
-  `end()` is called at once, with both debounced saves still pending (state 0.2 s, journal 0.5 s): `isolation=2`.
-  Without the drain wait in `end()` the count is 0 and the test fails.
+- `testBoundaryLineIsZeroForARunThatCrossesNothing`: `begin` on a scratch suite, a scenario built through
+  `GalleryScenario.build` (its own suite) changes and saves its state, `end`: the line is
+  `gallery: boundaries isolation=0 network=0`.
+- `testBoundaryLineCountsPendingProductionSavesAndASharedSessionRequest`: `begin(store:)` on a scratch suite standing
+  in for the real store; a `URLSession.shared` request to `https://gallery.invalid/` is made (it fails with
+  `notConnectedToInternet`: the protocol answers, no packet leaves), and a production `StateStore(defaults:)` on that
+  same suite changes its state (the debounced production saves, no direct `set`); `end()` is called at once, with both
+  saves still pending (state 0.2 s, journal 0.5 s), and returns `gallery: boundaries isolation=2 network=1`, the very
+  string `testRenderGallery` prints. Without the drain wait in `end()` the count is 0 and the test fails. This is the
+  violation reaching the printed counter through the measurement the real run uses; the script's rejection of such a
+  string is the lifecycle tests' (`boundary_network`, `boundary_isolation`).
+- `testBoundaryLineCountsOneChangedValue`: a seeded store's `clearJournal()`: `isolation=1`.
 - `testCancelEndsTheMeasurement`: `begin`, `cancel()`: the measurement reports itself unregistered, and a second
   `cancel()` does nothing. (No request is made to prove the unregistration: an unregistered request would go to the
   real network.)
