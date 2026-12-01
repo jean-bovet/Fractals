@@ -61,6 +61,8 @@ git merge-base --is-ancestor origin/testflight main  # must succeed
   them. Name them and ask Jean what to do.
 - `origin/testflight` not an ancestor of `main`: something else was pushed there; Jean sorts it out
   by hand.
+- **`main` requires pull requests** (a GitHub rule): see "Protected `main`" after §8; §2 then lists
+  with `git log --no-merges`. xFractal's `main` takes direct pushes today.
 - **First run: `origin` has no `testflight` branch yet** (`git ls-remote` exits 2). Fetch with
   `git fetch origin main --tags` and skip the ancestor check: there is nothing to be an ancestor
   of. Every other guard holds. What goes out is all of `main` (§2), §8's push creates the branch at
@@ -227,6 +229,21 @@ git branch -f testflight main 2>/dev/null || true   # local copy; a worktree may
 
 The push is a fast-forward by construction of §1; on the first run it creates `testflight` at
 `main`. A refused push means the branch moved since; that is Jean's to resolve. Never `--force`, never push anything but `main` to `testflight`.
+
+**Protected `main`** (optional, when `main` requires pull requests; not xFractal's case today): §7 commits on a
+`testflight-<version>-<yyyymmdd>` branch, pushes it and opens a pull request into `main`, never pushing
+`main`; §8 pushes that commit (`HEAD`) to `testflight` (`git push origin HEAD:refs/heads/testflight`,
+`git branch -f testflight HEAD`), then `git switch main` so the checkout is not left on the release
+branch. Jean merges the pull request with **Create a
+merge commit** — never squash or rebase, which leave `testflight` outside `main` and fail §1 next run.
+
+- §1 also lists open `testflight-*` pull requests (`gh pr list --state open --json number,headRefName
+  --jq '.[] | select(.headRefName | startswith("testflight-"))'`). When the ancestor check fails, an
+  unmerged one is the likely cause: ask Jean to merge it with a merge commit, then start again.
+- A resume (§2) runs on the earlier run's `testflight-…` branch, not on `main`: push the branch (a
+  no-op if already pushed), open the pull request if it is missing, then §8 (no companion deploy).
+- §8: `HEAD` is `main` plus the one release commit, so the push to `testflight` is still a
+  fast-forward. Never push anything but this skill's release commit there.
 
 ## 9. After the build starts
 
