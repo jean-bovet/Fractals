@@ -21,7 +21,9 @@
 # --verbose        also print the test's per-render timing lines
 # --shutdown       fallback only: shut down the simulator this script booted, and nothing else; never creates or boots one
 #
-# One run at a time (a lock in the shared git directory, held across worktrees). The Mac stays awake for the whole run
+# One run at a time (a lock in the shared git directory, held across worktrees): a run that finds it held waits
+# XFRACTAL_SNAPSHOT_LOCK_WAIT seconds (600), then exits 75 naming the holder (`pid <n> · <checkout> · since <time>`, the
+# line the holding run wrote into the lock file; "holder not recorded" when it wrote none). The Mac stays awake for the whole run
 # (`caffeinate -dims`, released when the script ends).
 #
 # The simulator comes from the machine-wide pool when `simpool` and `buildlock` are on PATH: `simpool acquire --spec
@@ -39,6 +41,10 @@
 # somebody else booted is borrowed and left running. A listing of the simulators that fails is a failure, never
 # "none". INT, TERM and HUP run the same cleanup (owned work stopped: TERM, then KILL after XFRACTAL_SNAPSHOT_KILL_GRACE
 # seconds, 10 by default; owned boot shut down) and exit 130, 143 and 129.
+#
+# The snapshot test ends with its boundary line, `gallery: boundaries isolation=0 network=0` (GalleryBoundaries: the
+# app's real saved state untouched, no request on the shared URL session). A run whose log lacks it, or whose line has
+# a counter that is not zero, fails before anything is imported.
 #
 # DerivedData is persistent (XFRACTAL_SNAPSHOT_DD, default ~/Library/Developer/Xcode/DerivedData/xFractal-snapshots):
 # build-for-testing is incremental. The whole gallery target runs, so its plain tests gate every render.
@@ -124,8 +130,22 @@ if [ -z "${XFRACTAL_GALLERY_LOCKED:-}" ]; then
     [ -n "$COMMON" ] || COMMON="$ROOT/.build"
     LOCK="${XFRACTAL_SNAPSHOT_LOCK:-$COMMON/snapshot-gallery.lock}"
     mkdir -p "$(dirname "$LOCK")"
-    /usr/bin/lockf -k -s -t 0 "$LOCK" true || echo "snapshot-gallery: waiting for another gallery run (up to 10 minutes)" >&2
-    /usr/bin/lockf -k -t "${XFRACTAL_SNAPSHOT_LOCK_WAIT:-600}" "$LOCK" env XFRACTAL_GALLERY_LOCKED=1 "$ROOT/scripts/snapshot-gallery.sh" ${ARGS[@]+"${ARGS[@]}"} &
+    LOCK_WAIT="${XFRACTAL_SNAPSHOT_LOCK_WAIT:-600}"
+    # Who holds the lock: the line the locked run wrote into the lock file (below), when its process is still there.
+    # Anything else (an older copy of the script or a bare lockf, which write nothing; a line a killed run left) is
+    # "holder not recorded". A hint for whoever reads the message: nothing is ever signalled from it.
+    lock_holder() {
+        local line pid
+        line="$(head -n 1 "$LOCK" 2>/dev/null || true)"
+        case "$line" in
+            "pid "[0-9]*)
+                pid="${line#pid }"; pid="${pid%% *}"
+                case "$pid" in *[!0-9]*) ;; *) if kill -0 "$pid" 2>/dev/null; then echo "$line"; return 0; fi ;; esac ;;
+        esac
+        echo "holder not recorded"
+    }
+    /usr/bin/lockf -k -s -t 0 "$LOCK" true || echo "snapshot-gallery: waiting for another gallery run (up to $LOCK_WAIT s): $(lock_holder)" >&2
+    /usr/bin/lockf -k -t "$LOCK_WAIT" "$LOCK" env XFRACTAL_GALLERY_LOCKED="$LOCK" "$ROOT/scripts/snapshot-gallery.sh" ${ARGS[@]+"${ARGS[@]}"} &
     LOCKED=$!
     # lockf does not pass a signal on to the command it runs: signal that command (its child), and lockf ends with it.
     # A background child ignores SIGINT, so every initiating signal is forwarded as TERM; the wrapper then exits with the
@@ -141,10 +161,21 @@ if [ -z "${XFRACTAL_GALLERY_LOCKED:-}" ]; then
         AGAIN=0; wait "$LOCKED" || AGAIN=$?
         [ "$AGAIN" != 127 ] && STATUS=$AGAIN
     fi
-    [ "$STATUS" = 75 ] && echo "snapshot-gallery: another gallery run still holds the lock after 10 minutes" >&2
+    [ "$STATUS" = 75 ] && echo "snapshot-gallery: another gallery run still holds the lock after $LOCK_WAIT s: $(lock_holder)" >&2
     [ -n "$SIGSTATUS" ] && STATUS="$SIGSTATUS"
     exit "$STATUS"
 fi
+
+# The locked run names itself in the lock file (XFRACTAL_GALLERY_LOCKED is its path), for a run that waits: a separate
+# open, so the write does not touch lockf's lock. It empties the file when it ends, while lockf still holds the lock
+# for it, so it never erases a later holder's line: here for the exits before the cleanup trap, then in the cleanup.
+# A run ended by KILL, or by a second signal during its cleanup, leaves its line: its process is gone, so no later run
+# takes it for the holder (lock_holder above).
+forget_holder() { case "$XFRACTAL_GALLERY_LOCKED" in /*) : > "$XFRACTAL_GALLERY_LOCKED" 2>/dev/null || true ;; esac; }
+case "$XFRACTAL_GALLERY_LOCKED" in
+    /*) printf 'pid %s · %s · since %s\n' "$$" "$ROOT" "$(date '+%Y-%m-%d %H:%M:%S')" > "$XFRACTAL_GALLERY_LOCKED" || true ;;
+esac
+trap forget_holder EXIT
 
 # The machine-wide simulator pool and build lock, when installed.
 POOL=0
@@ -344,6 +375,7 @@ cleanup() {
     fi
     # The logs of a failed run stay; the message names the directory.
     [ "$status" = 0 ] && rm -rf "$WORK"
+    forget_holder
     exit "$status"
 }
 trap cleanup EXIT
@@ -440,6 +472,14 @@ for lang in "${LANGS[@]}"; do
              echo "snapshot test failed [$lang] (log: $WORK/test-$lang.log)" >&2; exit 1; }
     T_TEST1=$(now)
     grep -E "^gallery: [0-9]+ scenario" "$WORK/test-$lang.log" | sed "s/^/[$lang] /" || true
+    # The boundary line is a gate, not a note: the test's last one must be there with every counter at zero (the test
+    # asserts the same; this keeps the script's gate independent of it). Nothing is imported otherwise.
+    BOUNDARY="$(grep -E "^gallery: boundaries" "$WORK/test-$lang.log" | tail -1 || true)"
+    if [ "$BOUNDARY" != "gallery: boundaries isolation=0 network=0" ]; then
+        echo "the boundary line 'gallery: boundaries isolation=0 network=0' is missing or a counter is not zero [$lang]: ${BOUNDARY:-no line} (log: $WORK/test-$lang.log)" >&2
+        exit 1
+    fi
+    echo "[$lang] $BOUNDARY"
     grep -E "^gallery: artwork " "$WORK/test-$lang.log" | sed "s/^/[$lang] /" || true
     ARTWORK_DIR=""    # the artwork has no text: one language renders it
     [ "$VERBOSE" = 1 ] && { grep -E '^gallery: [a-z0-9-]+ (light|dark) ' "$WORK/test-$lang.log" | sed "s/^/[$lang] /" || true; }
@@ -455,7 +495,6 @@ for lang in "${LANGS[@]}"; do
     fi
 done
 
-echo "network: none"    # the iOS app has no network client
 echo "timings: boot $(elapsed "$T_BOOT0" "$T_BOOT1"), build $(elapsed "$T_BUILD0" "$T_BUILD1"), total $(elapsed "$T0" "$(now)")"
 [ "$OPEN_PAGE" = 1 ] && open "$FIRST_PAGE"
 exit 0

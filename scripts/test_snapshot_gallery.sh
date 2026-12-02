@@ -21,7 +21,8 @@ setup() {   # $1 = state ("Booted"|"Shutdown"|"missing"), $2 = lastBootedAt
         PREVIEW_GALLERY_OUT="$T/previews"
     unset STUB_OTHER_GONE_AFTER STUB_OTHER_AFTER STUB_PGREP STUB_LSTART STUB_NO_IDENT STUB_OTHER_ON_BOOTSTATUS \
         STUB_BOOTSTATUS_BLOCK STUB_BUILD_BLOCK STUB_TEST_BLOCK STUB_BUILD_FAIL STUB_TEST_MODE STUB_OTHER_DURING_BUILD \
-        STUB_IDENT_AFTER STUB_BOOT_NOOP STUB_SHUTDOWN_FAIL_AFTER_TEST STUB_IGNORE_TERM STUB_ACQUIRE_FAIL STUB_ACQUIRE_BLOCK
+        STUB_IDENT_AFTER STUB_BOOT_NOOP STUB_SHUTDOWN_FAIL_AFTER_TEST STUB_IGNORE_TERM STUB_ACQUIRE_FAIL STUB_ACQUIRE_BLOCK \
+        STUB_BOUNDARY STUB_BOUNDARY_en STUB_BOUNDARY_fr
     : > "$STUB_LOG"
     if [ "$1" = missing ]; then
         echo '{"devices": {"iOS 27.0": []}}' > "$STUB_STATE"
@@ -37,6 +38,7 @@ PY
     cat > "$T/bin/xcrun" <<'STUB'
 #!/bin/bash
 echo "$*" >> "$STUB_LOG"
+[ -s "$XFRACTAL_SNAPSHOT_LOCK" ] && cp "$XFRACTAL_SNAPSHOT_LOCK" "$TMPDIR/lock.seen"   # the holder's line, mid-run
 [ "$1" = simctl ] || exit 99
 fails() { case ",$STUB_FAIL," in *",$1,"*) return 0 ;; esac; return 1; }
 add_other() {
@@ -104,6 +106,7 @@ STUB
     cat > "$T/bin/xcodebuild" <<'STUB'
 #!/bin/bash
 echo "xcodebuild $*" >> "$STUB_LOG"
+[ -s "$XFRACTAL_SNAPSHOT_LOCK" ] && cp "$XFRACTAL_SNAPSHOT_LOCK" "$TMPDIR/lock.seen"   # the holder's line, mid-run
 case "$1" in
     build-for-testing)
         [ -n "${STUB_BUILD_BLOCK:-}" ] && { echo $$ > "$TMPDIR/xcb.pid"; if [ -n "${STUB_IGNORE_TERM:-}" ]; then trap '' TERM; while :; do sleep 0.2; done; fi; exec sleep 60; }
@@ -127,6 +130,11 @@ PY
                       echo '[{"name":"A","group":"G","slug":"a","size":{"w":4,"h":4},"points":[4,4],"scale":2,"kinds":[]}]' > "$TEST_RUNNER_XFRACTAL_SNAPSHOT_DIR/manifest.json" ;;
             *) mkdir -p "$TEST_RUNNER_XFRACTAL_SNAPSHOT_DIR"; echo '[]' > "$TEST_RUNNER_XFRACTAL_SNAPSHOT_DIR/manifest.json" ;;
         esac
+        # The test's boundary line: STUB_BOUNDARY replaces it (empty: none), STUB_BOUNDARY_<lang> for one language's run.
+        lang=""; prev=""
+        for arg in "$@"; do [ "$prev" = -testLanguage ] && lang="$arg"; prev="$arg"; done
+        per="STUB_BOUNDARY_$lang"
+        if [ -n "${!per+set}" ]; then echo "${!per}"; else echo "${STUB_BOUNDARY-gallery: boundaries isolation=0 network=0}"; fi
         exit 0 ;;
 esac
 exit 0
@@ -356,7 +364,7 @@ owned_run() {   # a normal run on a shut-down simulator: boots it, runs, shuts i
     expect owned_run "one device, no parallel testing" called "parallel-testing-enabled NO"
     expect owned_run "shut down its own boot" called "simctl shutdown $UDID"
     expect owned_run "marker removed" marker_absent
-    expect owned_run "network: none is printed" grep -q "network: none" "$T/out.log"
+    expect owned_run "the boundary line is printed" grep -qx "\[en\] gallery: boundaries isolation=0 network=0" "$T/out.log"
     expect owned_run "kept the Mac awake for its own lifetime" called "caffeinate -dims -w "
     expect owned_run "one caffeinate, not one per locked process" [ "$(grep -c "^caffeinate " "$STUB_LOG")" = 1 ]
 }
@@ -492,18 +500,81 @@ signalled_term_bootstatus_ignoring_term() { signalled TERM bootstatus ignore; }
 signalled_term_build_ignoring_term() { signalled TERM build ignore; }
 signalled_term_test_ignoring_term() { signalled TERM test ignore; }
 
+lock_file_empty() { [ -f "$XFRACTAL_SNAPSHOT_LOCK" ] && [ ! -s "$XFRACTAL_SNAPSHOT_LOCK" ]; }
+
+# The lock is held and its file names a live holder: the run waits the given time, then exits 75 naming it.
 lock_held() {
     setup Booted boot-2
     mkdir -p "$(dirname "$XFRACTAL_SNAPSHOT_LOCK")"
     /usr/bin/lockf -k "$XFRACTAL_SNAPSHOT_LOCK" sleep 5 &
     local holder=$!
     sleep 0.5
+    local line="pid $holder · /somewhere/else · since 2026-01-02 03:04:05"
+    echo "$line" > "$XFRACTAL_SNAPSHOT_LOCK"
     XFRACTAL_SNAPSHOT_LOCK_WAIT=1 gallery --no-open; local status=$?
     kill "$holder" 2>/dev/null; wait "$holder" 2>/dev/null
     expect lock_held "exits 75" [ "$status" = 75 ]
-    expect lock_held "said it waits" grep -q "waiting for another gallery run" "$T/out.log"
-    expect lock_held "said it still holds the lock" grep -q "still holds the lock" "$T/out.log"
+    expect lock_held "said it waits, for how long and for whom" grep -qx "snapshot-gallery: waiting for another gallery run (up to 1 s): $line" "$T/out.log"
+    expect lock_held "said who still holds the lock" grep -qx "snapshot-gallery: another gallery run still holds the lock after 1 s: $line" "$T/out.log"
     expect lock_held "touched nothing" not_called xcodebuild
+}
+
+# The lock is held by something that recorded nothing (an older script, a bare lockf): a line left by a process that
+# is gone is not the holder, nor is an empty file.
+lock_holder_stale() {
+    local content gone
+    true & gone=$!; wait "$gone"
+    for content in "pid $gone · /a/finished/run · since 2026-01-02 03:04:05" "" "not a holder line"; do
+        setup Booted boot-2
+        mkdir -p "$(dirname "$XFRACTAL_SNAPSHOT_LOCK")"
+        /usr/bin/lockf -k "$XFRACTAL_SNAPSHOT_LOCK" sleep 5 &
+        local holder=$!
+        sleep 0.5
+        printf '%s' "${content:+$content
+}" > "$XFRACTAL_SNAPSHOT_LOCK"
+        XFRACTAL_SNAPSHOT_LOCK_WAIT=1 gallery --no-open; local status=$?
+        kill "$holder" 2>/dev/null; wait "$holder" 2>/dev/null
+        expect lock_holder_stale "'${content%% ·*}': exits 75" [ "$status" = 75 ]
+        expect lock_holder_stale "'${content%% ·*}': the holder is not recorded" grep -qx "snapshot-gallery: another gallery run still holds the lock after 1 s: holder not recorded" "$T/out.log"
+        expect lock_holder_stale "'${content%% ·*}': the stale line is not shown" bash -c '! grep -q "finished/run\|not a holder line" "$0"' "$T/out.log"
+    done
+}
+
+# A run that renders holds the lock: a second run names its process and checkout, and the first one, ended by TERM,
+# still cleans up and clears its line.
+lock_names_running_run() {
+    pool_setup
+    STUB_TEST_BLOCK=1 "$TREE/scripts/snapshot-gallery.sh" --no-open > "$T/first.log" 2>&1 &
+    local first=$! i
+    for i in $(seq 1 100); do [ -s "$T/xcb.pid" ] && break; sleep 0.1; done
+    local recorded; recorded="$(sed -n 's/^pid \([0-9]*\) .*/\1/p' "$XFRACTAL_SNAPSHOT_LOCK")"
+    expect lock_names_running_run "the lock file names a live process" bash -c '[ -n "$0" ] && kill -0 "$0"' "$recorded"
+    XFRACTAL_SNAPSHOT_LOCK_WAIT=1 gallery --no-open; local status=$?
+    expect lock_names_running_run "the second run exits 75" [ "$status" = 75 ]
+    expect lock_names_running_run "it names the first run's process, checkout and start" \
+        grep -Eq "^snapshot-gallery: another gallery run still holds the lock after 1 s: pid $recorded · $TREE · since [0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}\$" "$T/out.log"
+    expect lock_names_running_run "the second run leased nothing" [ "$(grep -c "^simpool acquire" "$STUB_LOG")" = 1 ]
+    kill -TERM "$first"; wait "$first"; status=$?
+    expect lock_names_running_run "the first run exits 143" [ "$status" = 143 ]
+    expect lock_names_running_run "the first run released its lease" called "simpool release $POOL_UDID"
+    expect lock_names_running_run "the first run cleared its line" lock_file_empty
+}
+
+# The holder's line is there while a run holds the lock (the stubs copy it mid-run) and gone when the run ends,
+# however it ends.
+lock_was_named() { grep -Eq "^pid [0-9]+ · $TREE · since " "$T/lock.seen"; }
+lock_holder_cleared() {
+    pool_setup; gallery --no-open
+    expect lock_holder_cleared "a run that succeeds: named while it ran" lock_was_named
+    expect lock_holder_cleared "a run that succeeds: cleared" lock_file_empty
+    pool_setup; STUB_BUILD_FAIL=1 gallery --no-open
+    expect lock_holder_cleared "a failed build: named while it ran" lock_was_named
+    expect lock_holder_cleared "a failed build: cleared" lock_file_empty
+    setup Booted boot-1; gallery --shutdown
+    expect lock_holder_cleared "--shutdown: cleared" lock_file_empty
+    setup Shutdown; STUB_NO_IDENT=1 gallery --no-open
+    expect lock_holder_cleared "a failure before the build (fallback): named while it ran" lock_was_named
+    expect lock_holder_cleared "a failure before the build (fallback): cleared" lock_file_empty
 }
 
 failed_shutdown() {   # a failed shutdown keeps the marker and fails; the next --shutdown finishes the job
@@ -564,6 +635,8 @@ pool_run() {
     expect pool_run "released the lease" called "simpool release $POOL_UDID --app ch.arizonasoftware.xfractal"
     expect pool_run "released after the test" bash -c 'grep -n "test-without-building\|simpool release" "$0" | tail -1 | grep -q "simpool release"' "$STUB_LOG"
     expect pool_run "kept the Mac awake for its own lifetime" called "caffeinate -dims -w "
+    expect pool_run "printed the boundary line" grep -qx "\[en\] gallery: boundaries isolation=0 network=0" "$T/out.log"
+    expect pool_run "no fixed network line" bash -c '! grep -q "^network: none" "$0"' "$T/out.log"
     no_simctl_lifecycle pool_run
 }
 
@@ -708,6 +781,45 @@ pool_test_fails() { pool_setup; STUB_TEST_MODE=fail gallery --no-open; pool_fail
 pool_check_fails() { pool_setup; STUB_TEST_MODE=badcheck gallery --no-open; pool_failed_expects pool_check_fails $?
     expect pool_check_fails "said CHECK FAILED" grep -q "CHECK FAILED" "$T/out.log"; }
 
+# --- the boundary line: required, with every counter at zero, before anything is imported ---
+
+boundary_refused() {   # $1 = case, $2 = the line the test printed ("" = none), $3 = what the message shows
+    local name="$1" status
+    pool_setup
+    STUB_BOUNDARY="$2" gallery --no-open; status=$?
+    expect "$name" "exits 1" [ "$status" = 1 ]
+    expect "$name" "names the line" grep -q "the boundary line 'gallery: boundaries isolation=0 network=0' is missing or a counter is not zero \[en\]: $3 (log: " "$T/out.log"
+    expect "$name" "nothing imported" bash -c '! grep -q "^imported " "$0"' "$T/out.log"
+    expect "$name" "no CHECK OK" bash -c '! grep -q "CHECK OK" "$0"' "$T/out.log"
+    expect "$name" "no gallery written" [ ! -e "$T/previews/en/manifest.json" ]
+    expect "$name" "lease released once" [ "$(grep -c "^simpool release $POOL_UDID" "$STUB_LOG")" = 1 ]
+}
+boundary_missing() { boundary_refused boundary_missing "" "no line"; }
+boundary_network() { boundary_refused boundary_network "gallery: boundaries isolation=0 network=2" "gallery: boundaries isolation=0 network=2"; }
+boundary_isolation() { boundary_refused boundary_isolation "gallery: boundaries isolation=1 network=0" "gallery: boundaries isolation=1 network=0"; }
+boundary_malformed() { boundary_refused boundary_malformed "gallery: boundaries network=0" "gallery: boundaries network=0"; }
+boundary_trailing() { boundary_refused boundary_trailing "gallery: boundaries isolation=0 network=0 extra=1" "gallery: boundaries isolation=0 network=0 extra=1"; }
+
+boundary_missing_fallback() {   # without the pool: the same gate, and the script's own boot is shut down
+    setup Shutdown
+    STUB_BOUNDARY="" gallery --no-open; local status=$?
+    expect boundary_missing_fallback "exits 1" [ "$status" = 1 ]
+    expect boundary_missing_fallback "names the missing line" grep -q "is missing or a counter is not zero \[en\]: no line" "$T/out.log"
+    expect boundary_missing_fallback "nothing imported" bash -c '! grep -q "^imported " "$0"' "$T/out.log"
+    expect boundary_missing_fallback "its boot was shut down" called "simctl shutdown $UDID"
+}
+
+boundary_per_language() {   # each language's run is gated: English passes and is imported, French has no line
+    pool_setup
+    STUB_BOUNDARY_fr="" gallery --no-open --only x --lang en,fr; local status=$?
+    expect boundary_per_language "exits 1" [ "$status" = 1 ]
+    expect boundary_per_language "English passed its gate" grep -qx "\[en\] gallery: boundaries isolation=0 network=0" "$T/out.log"
+    expect boundary_per_language "English was imported" [ -e "$T/previews/en/manifest.json" ]
+    expect boundary_per_language "French is refused" grep -q "is missing or a counter is not zero \[fr\]: no line" "$T/out.log"
+    expect boundary_per_language "French was not imported" [ ! -e "$T/previews/fr" ]
+    expect boundary_per_language "lease released once" [ "$(grep -c "^simpool release $POOL_UDID" "$STUB_LOG")" = 1 ]
+}
+
 pool_signalled() {   # $1 = signal, $2 = phase (acquire|build|test)
     local sig="$1" phase="$2" want block pidfile name="pool_signalled_$(echo "$1" | tr A-Z a-z)_$2"
     case "$sig" in INT) want=130 ;; TERM) want=143 ;; HUP) want=129 ;; esac
@@ -742,14 +854,15 @@ pool_signalled_hup_test() { pool_signalled HUP test; }
 
 POOL_CASES="pool_run pool_opens_the_en_page pool_given_udid pool_ipad pool_duo pool_unknown_device pool_french pool_regions pool_unknown_language pool_language_needs_only pool_keep_booted pool_stale_marker pool_acquire_fails pool_build_fails pool_test_fails pool_check_fails
 pool_signalled_int_acquire pool_signalled_int_build pool_signalled_int_test pool_signalled_term_build pool_signalled_term_test
-pool_signalled_hup_test"
+pool_signalled_hup_test boundary_missing boundary_network boundary_isolation boundary_malformed boundary_trailing boundary_missing_fallback
+boundary_per_language"
 
 ALL="pending_marker interrupted_retry delayed_identity boot_not_booted fallback_identity identity_source_change
 stale_marker borrowed borrowed_run owned no_create keep_booted owned_run given_udid failed_list_shutdown failed_list_run waits_for_other
 appears_before_boot appears_before_build appears_before_test build_fails test_fails import_fails check_fails
 interrupted_readiness signalled_int_bootstatus signalled_int_build signalled_int_test signalled_term_bootstatus signalled_term_build
 signalled_term_test signalled_hup_bootstatus signalled_hup_build signalled_hup_test signalled_term_bootstatus_ignoring_term
-signalled_term_build_ignoring_term signalled_term_test_ignoring_term lock_held failed_shutdown failed_final_shutdown generates_project
+signalled_term_build_ignoring_term signalled_term_test_ignoring_term lock_held lock_holder_stale lock_names_running_run lock_holder_cleared failed_shutdown failed_final_shutdown generates_project
 $POOL_CASES"
 for c in ${@:-$ALL}; do
     if declare -F "$c" > /dev/null; then "$c"; else echo "FAIL unknown case: $c"; FAILED=1; fi
