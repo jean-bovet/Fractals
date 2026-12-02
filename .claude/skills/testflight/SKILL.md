@@ -158,14 +158,21 @@ the regenerated project). The build must end with `** TEST BUILD SUCCEEDED **` a
 scripts/snapshot-gallery.sh --no-open > <scratch>/gallery.log 2>&1; echo "exit $?"
 ```
 
-It must end with `CHECK OK`; the gallery page is not shown unless Jean asks. xFractal has no UI test suites and no
-coverage command.
+It must end with `CHECK OK`; the gallery page is not shown unless Jean asks. xFractal has no UI test suites.
 
 This is the only full run: `/develop` lands plans on the quick tier (the test and warnings gates) plus the gallery
 shown to Jean when the look changes. On a red run, rerun only the failing stage or test class
 (the `test-without-building` command with `-only-testing:xFractalTests/<Class>`, or `scripts/snapshot-gallery.sh --only <scenarios>`); bisect across the
 plans landed since the last TestFlight build (`git log <last testflight>..HEAD`, each plan's squash commit) only
 when the cause is not obvious. The fix goes through `/develop`, then this gate reruns.
+
+**Coverage gate.** None yet, and not for lack of logic (`FractalMath.swift`, `FractalState.swift` and
+`FractalRenderer.swift` are what a gate would measure, with `scripts/coverage.sh` and
+`scripts/coverage-thresholds.json` as in the other apps). `xFractalTests` is hosted by the sandboxed Mac app, and a
+run with `-enableCodeCoverage YES` (tried 2026-12-02, Xcode 27.2, built once then run, and as a plain
+`xcodebuild test`) passes its 82 tests but writes no profile data: the result bundle has no coverage archive, so
+there is nothing to check. The gate comes with a test bundle that is not hosted by the sandboxed app, or an
+iOS Simulator run of the same tests.
 
 Stop on failure. Never gate on an Xcode Cloud run here (see "How a build reaches TestFlight").
 
