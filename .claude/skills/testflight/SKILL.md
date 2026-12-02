@@ -61,6 +61,8 @@ git merge-base --is-ancestor origin/testflight main  # must succeed
   them. Name them and ask Jean what to do.
 - `origin/testflight` not an ancestor of `main`: something else was pushed there; Jean sorts it out
   by hand.
+- **`main` requires pull requests** (a GitHub rule): see "Protected `main`" after §8; §2 then lists
+  with `git log --no-merges`. xFractal's `main` takes direct pushes today.
 - **First run: `origin` has no `testflight` branch yet** (`git ls-remote` exits 2). Fetch with
   `git fetch origin main --tags` and skip the ancestor check: there is nothing to be an ancestor
   of. Every other guard holds. What goes out is all of `main` (§2), §8's push creates the branch at
@@ -156,14 +158,21 @@ the regenerated project). The build must end with `** TEST BUILD SUCCEEDED **` a
 scripts/snapshot-gallery.sh --no-open > <scratch>/gallery.log 2>&1; echo "exit $?"
 ```
 
-It must end with `CHECK OK`; the gallery page is not shown unless Jean asks. xFractal has no UI test suites and no
-coverage command.
+It must end with `CHECK OK`; the gallery page is not shown unless Jean asks. xFractal has no UI test suites.
 
 This is the only full run: `/develop` lands plans on the quick tier (the test and warnings gates) plus the gallery
 shown to Jean when the look changes. On a red run, rerun only the failing stage or test class
 (the `test-without-building` command with `-only-testing:xFractalTests/<Class>`, or `scripts/snapshot-gallery.sh --only <scenarios>`); bisect across the
 plans landed since the last TestFlight build (`git log <last testflight>..HEAD`, each plan's squash commit) only
 when the cause is not obvious. The fix goes through `/develop`, then this gate reruns.
+
+**Coverage gate.** None yet, and not for lack of logic (`FractalMath.swift`, `FractalState.swift` and
+`FractalRenderer.swift` are what a gate would measure, with `scripts/coverage.sh` and
+`scripts/coverage-thresholds.json` as in the other apps). `xFractalTests` is hosted by the sandboxed Mac app, and a
+run with `-enableCodeCoverage YES` (tried 2026-12-02, Xcode 27.2, built once then run, and as a plain
+`xcodebuild test`) passes its 82 tests but writes no profile data: the result bundle has no coverage archive, so
+there is nothing to check. The gate comes with a test bundle that is not hosted by the sandboxed app, or an
+iOS Simulator run of the same tests.
 
 Stop on failure. Never gate on an Xcode Cloud run here (see "How a build reaches TestFlight").
 
@@ -228,6 +237,21 @@ git branch -f testflight main 2>/dev/null || true   # local copy; a worktree may
 The push is a fast-forward by construction of §1; on the first run it creates `testflight` at
 `main`. A refused push means the branch moved since; that is Jean's to resolve. Never `--force`, never push anything but `main` to `testflight`.
 
+**Protected `main`** (optional, when `main` requires pull requests; not xFractal's case today): §7 commits on a
+`testflight-<version>-<yyyymmdd>` branch, pushes it and opens a pull request into `main`, never pushing
+`main`; §8 pushes that commit (`HEAD`) to `testflight` (`git push origin HEAD:refs/heads/testflight`,
+`git branch -f testflight HEAD`), then `git switch main` so the checkout is not left on the release
+branch. Jean merges the pull request with **Create a
+merge commit** — never squash or rebase, which leave `testflight` outside `main` and fail §1 next run.
+
+- §1 also lists open `testflight-*` pull requests (`gh pr list --state open --json number,headRefName
+  --jq '.[] | select(.headRefName | startswith("testflight-"))'`). When the ancestor check fails, an
+  unmerged one is the likely cause: ask Jean to merge it with a merge commit, then start again.
+- A resume (§2) runs on the earlier run's `testflight-…` branch, not on `main`: push the branch (a
+  no-op if already pushed), open the pull request if it is missing, then §8 (no companion deploy).
+- §8: `HEAD` is `main` plus the one release commit, so the push to `testflight` is still a
+  fast-forward. Never push anything but this skill's release commit there.
+
 ## 9. After the build starts
 
 Jean installs from TestFlight on iPhone or iPad and on the Mac. Nothing more: submitting to the
@@ -239,6 +263,7 @@ The skill is **done once `testflight` is pushed**. Do not wait for Xcode Cloud: 
 background watcher, no "still running" check-ins. Report right away:
 
 - the release commit's sha, the range that went out, the version;
+- the §5 test gate's result on that tree: each part's summary line (tests run, warnings);
 - that pushing `testflight` started the archive, and where to follow it: App Store Connect ▸ the
   app ▸ Xcode Cloud ▸ Builds shows the run and its build number (never predict it); the
   TestFlight group gets the build when processing ends, with the notes as "What to Test";
