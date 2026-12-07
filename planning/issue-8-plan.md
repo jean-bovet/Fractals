@@ -1,6 +1,7 @@
 # Issue #8: the JSON project format (`.xcproj`), without XcodeGen
 
-Status: plan, revision 2 (2026-12-07). Branch `jean-bovet/issue-8` (Orca worktree). Not implemented.
+Status: implemented on branch `jean-bovet/issue-8` (2026-12-07, plan revision 2), not landed. Owed: the checks by hand
+(Test plan).
 
 GitHub issue jean-bovet/xFractal#8. Move `xFractal.xcodeproj` from the property-list `project.pbxproj`
 to Xcode 27.2's JSON `project.xcproj`, with synchronized folders instead of file-by-file groups, and
