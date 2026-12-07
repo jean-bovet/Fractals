@@ -166,13 +166,25 @@ run, rerun the failing stage or test class by name
 plans landed since the last TestFlight build (`git log <last testflight>..HEAD`, each plan's squash commit) only
 when the cause is not obvious. The fix goes through `/develop`, then this gate reruns.
 
-**Coverage gate.** None yet, and not for lack of logic (`FractalMath.swift`, `FractalState.swift` and
-`FractalRenderer.swift` are what a gate would measure, with `scripts/coverage.sh` and
-`scripts/coverage-thresholds.json` as in the other apps). `xFractalTests` is hosted by the sandboxed Mac app, and a
-run with `-enableCodeCoverage YES` (tried 2026-12-02, Xcode 27.2, built once then run, and as a plain
-`xcodebuild test`) passes its 82 tests but writes no profile data: the result bundle has no coverage archive, so
-there is nothing to check. The gate comes with a test bundle that is not hosted by the sandboxed app, or an
-iOS Simulator run of the same tests.
+**Coverage gate.** Part of the full run: a logic line no test runs is a result nobody checked.
+
+```bash
+scripts/coverage.sh > <scratch>/coverage.log 2>&1; echo "exit $?"
+```
+
+Exit 0 is green; anything else is a red gate. The Mac run cannot measure (`xFractalTests` is hosted by the
+sandboxed Mac app, which writes no profile data: tried 2026-12-02 and 2026-12-07, Xcode 27.2), so the script runs
+the same tests a second time as `xFractalLogicTests` (the `Tests/` folder minus the two AppKit files, hosted by the
+iOS app; scheme `xFractalLogicTests`, never run by Xcode Cloud) on a leased iPhone simulator with coverage on, and
+hands the result bundle to `coverage-gate check` with `scripts/coverage-thresholds.json`. Minimums (measured
+2026-12-07, rounded down): `FractalMath.swift` 100, `FractalState.swift` 89, `FractalRenderer.swift` 67. The views
+and the app entry point are excluded, each with its reason; every other Swift file in `xFractal/` must be in a group.
+
+- Below a minimum: stop, like any red stage. The fix is a test, through `/develop`. Never lower a minimum, add an
+  exclusion or move a file to get a green run: those are Jean's decisions. A minimum only goes up.
+- Report each group's line (measured, minimum) in §10, naming any group a whole percent or more above its minimum
+  so Jean can raise it; do not raise it in the release commit.
+- `scripts/coverage.sh --measure` prints today's numbers without checking.
 
 Stop on failure. Never gate on an Xcode Cloud run here (see "How a build reaches TestFlight").
 
@@ -263,7 +275,8 @@ The skill is **done once `testflight` is pushed**. Do not wait for Xcode Cloud: 
 background watcher, no "still running" check-ins. Report right away:
 
 - the release commit's sha, the range that went out, the version;
-- the §5 test gate's result on that tree: each part's summary line (tests run, warnings);
+- the §5 test gate's result on that tree: each part's summary line (tests run, warnings), and the
+  coverage gate's line per group (measured, minimum), naming any group a whole percent above its minimum;
 - that pushing `testflight` started the archive, and where to follow it: App Store Connect ▸ the
   app ▸ Xcode Cloud ▸ Builds shows the run and its build number (never predict it); the
   TestFlight group gets the build when processing ends, with the notes as "What to Test";

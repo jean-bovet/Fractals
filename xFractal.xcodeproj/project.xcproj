@@ -28,7 +28,23 @@
       ],
     },
     { "kind": "folder", "path": "GalleryTests", "target-membership": [ "xFractalGalleryTests" ] },
-    { "kind": "folder", "path": "Tests", "target-membership": [ "xFractalTests" ] },
+    {
+      "kind": "folder",
+      "path": "Tests",
+      "target-membership": [
+        "xFractalTests",
+        "xFractalLogicTests",
+      ],
+      "membership-exceptions": [
+        {
+          "target": "xFractalLogicTests",
+          "exclusions": [
+            "ContentViewInitTests.swift",
+            "MacWindowSnapshotTests.swift",
+          ],
+        },
+      ],
+    },
     {
       "kind": "folder",
       "path": "xFractal",
@@ -59,6 +75,7 @@
         { "path": "<PRODUCTS>/xFractal.app", "id": "DE9D5257CFDBE5A0B13C1DFD", "type": "wrapper.application", "index": false },
         { "path": "<PRODUCTS>/xFractalGalleryTests.xctest", "id": "E23F36C516A8B84E3A387846", "type": "wrapper.cfbundle", "index": false },
         { "path": "<PRODUCTS>/xFractalTests.xctest", "id": "F5A090F2699AEE4C4849083A", "type": "wrapper.cfbundle", "index": false },
+        { "path": "<PRODUCTS>/xFractalLogicTests.xctest", "id": "D5F607E963B5BAA3C90AA243", "type": "wrapper.cfbundle", "index": false },
       ],
     },
   ],
@@ -138,6 +155,33 @@
           "@loader_path/Frameworks",
         ],
         "PRODUCT_BUNDLE_IDENTIFIER": "com.arizonasoftware.xFractalGalleryTests",
+        "SDKROOT": "iphoneos",
+        "TARGETED_DEVICE_FAMILY": "1,2",
+        "TEST_HOST": "$(BUILT_PRODUCTS_DIR)/xFractal.app/xFractal",
+      },
+    }, {
+      "name": "xFractalLogicTests",
+      "id": "E9C1447ED664B2B21E939235",
+      "product": "Products/xFractalLogicTests.xctest",
+      "product-type": "bundle.unit-test",
+      "legacy-provisioning-style": "automatic",
+      "dependencies": [
+        "xFractal-iOS",
+      ],
+      "build-phases": [
+        "compile-sources",
+        "resources",
+      ],
+      "build-settings": {
+        "BUNDLE_LOADER": "$(TEST_HOST)",
+        "CODE_SIGN_STYLE": "Automatic",
+        "GENERATE_INFOPLIST_FILE": "YES",
+        "LD_RUNPATH_SEARCH_PATHS": [
+          "$(inherited)",
+          "@executable_path/Frameworks",
+          "@loader_path/Frameworks",
+        ],
+        "PRODUCT_BUNDLE_IDENTIFIER": "com.arizonasoftware.xFractalLogicTests",
         "SDKROOT": "iphoneos",
         "TARGETED_DEVICE_FAMILY": "1,2",
         "TEST_HOST": "$(BUILT_PRODUCTS_DIR)/xFractal.app/xFractal",

@@ -14,6 +14,10 @@ Mandelbrot and Julia explorer for the Mac and iPhone/iPad, rendered with Metal.
   `ch.arizonasoftware.xfractal` (one universal purchase).
 - `GalleryTests/` is the **iOS** test target (`xFractalGalleryTests`, hosted by the app): the preview-gallery scenarios
   (`GalleryFixtures.swift`, `GalleryScenarios.swift`) and their harness. `Tests/` stays the macOS logic tests.
+- `xFractalLogicTests` (scheme of the same name) is the iOS copy of `Tests/` (minus the two AppKit files), hosted by
+  the iOS app. Only `scripts/coverage.sh` runs it: the sandboxed Mac host writes no coverage data, so the coverage
+  gate measures on a leased simulator (`/testflight` §5). A new file in `Tests/` joins both targets; one that needs
+  AppKit goes in the target's membership exceptions in `project.xcproj`.
 - `xFractal.xcodeproj` is checked into git in Xcode 27.2's JSON format (`project.xcproj`), with synchronized folders: a
   new file in `xFractal/`, `Tests/` or `GalleryTests/` joins its target(s) with no project edit.
 - `xFractal/Localizable.xcstrings`: one String Catalog for both apps. `AppStore/`: App Store descriptions, keywords,
