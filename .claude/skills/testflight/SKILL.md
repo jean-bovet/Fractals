@@ -139,7 +139,7 @@ Store Connect refuses every new build of it (build 229 of 2.3, 2026-12-07: archi
 "Preparing build for App Store Connect failed"). Before asking, read the states (read-only):
 
 ```bash
-~/GitHub/maestro/bin/app-store status | grep -E '^\s+[0-9.]+ \('
+app-store status | grep -E '^\s+[0-9.]+ \('
 ```
 
 When the current version appears there on either platform in any state other than
