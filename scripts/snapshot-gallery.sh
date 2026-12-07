@@ -48,7 +48,6 @@
 #
 # DerivedData is persistent (XFRACTAL_SNAPSHOT_DD, default ~/Library/Developer/Xcode/DerivedData/xFractal-snapshots):
 # build-for-testing is incremental. The whole gallery target runs, so its plain tests gate every render.
-# The Xcode project is generated (XcodeGen) when it is missing or older than project.yml.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -384,11 +383,6 @@ trap 'exit 143' TERM
 trap 'exit 129' HUP
 
 cd "$ROOT"
-# The project is generated: a fresh worktree has none, and project.yml may be newer than the one on disk.
-if [ ! -d xFractal.xcodeproj ] || [ project.yml -nt xFractal.xcodeproj/project.pbxproj ]; then
-    command -v xcodegen >/dev/null || { echo "xFractal.xcodeproj is missing or stale and xcodegen is not installed (brew install xcodegen)" >&2; exit 1; }
-    xcodegen generate > "$WORK/xcodegen.log" 2>&1 || { cat "$WORK/xcodegen.log"; echo "xcodegen failed (log: $WORK/xcodegen.log)" >&2; exit 1; }
-fi
 
 T_BOOT0=$(now)
 if [ -n "${SIMULATOR_UDID:-}" ]; then
