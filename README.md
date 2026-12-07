@@ -20,12 +20,7 @@ Version 1.0 of the Mac app was also published as a direct-download DMG (the `v1.
 open xFractal.xcodeproj
 ```
 
-XcodeGen owns the project file: `xFractal.xcodeproj` is generated from `project.yml` and checked in. After changing `project.yml`, regenerate it and commit both:
-
-```sh
-brew install xcodegen      # a recent one: 2.44 does not handle the Icon Composer AppIcon.icon
-xcodegen generate
-```
+You need Xcode 27.2 or later: the project is checked in using its JSON format (`xFractal.xcodeproj/project.xcproj`). Its folders are synchronized, so a new source file needs no project change.
 
 Two app targets share the `xFractal/` sources: `xFractal-MAS` (the Mac app, sandboxed) and `xFractal-iOS` (iPhone/iPad). Both use the bundle ID of the original 2008 App Store app (`ch.arizonasoftware.xfractal`), so they ship as updates of that listing, one universal purchase, rather than as a new app. Favorites saved by the 1.x iOS app are not imported.
 
@@ -128,7 +123,7 @@ Issues and pull requests are welcome. Suggested directions:
 - Bookmarks (the original app had a bookmark gallery — not yet ported)
 - More palettes; alternative coloring (orbit-trap, distance-estimator)
 
-When sending a PR, please regenerate `.xcodeproj` from `project.yml` rather than committing pbxproj edits directly.
+When sending a PR that changes the project, make the change in `xFractal.xcodeproj/project.xcproj` (by hand or in Xcode) and commit it.
 
 ## Credits
 

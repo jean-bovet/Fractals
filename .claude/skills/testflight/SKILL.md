@@ -110,8 +110,8 @@ first runs and resumes included, confirms it on the tree of the commit to ship (
 
 ```bash
 git ls-tree -r --name-only <commit> | grep -i '\.entitlements$'      # exactly xFractal-MAS.entitlements
-git grep -h CODE_SIGN_ENTITLEMENTS <commit> -- project.yml xFractal.xcodeproj   # only xFractal-MAS.entitlements
-git grep -i -E 'icloud|cloudkit|ubiquity' <commit> -- '*.entitlements' project.yml xFractal.xcodeproj '*.xcconfig'   # empty
+git grep -h CODE_SIGN_ENTITLEMENTS <commit> -- xFractal.xcodeproj   # only xFractal-MAS.entitlements
+git grep -i -E 'icloud|cloudkit|ubiquity' <commit> -- '*.entitlements' xFractal.xcodeproj '*.xcconfig'   # empty
 ```
 
 Any other entitlements file or entitlements setting, or any hit of the last command: stop and tell
@@ -124,8 +124,8 @@ Ask the version question of §4 now, in one `AskUserQuestion` call, unless `$ARG
 
 The version lives in `CFBundleShortVersionString` of both `xFractal/Info-iOS.plist` and
 `xFractal/Info-MAS.plist`, which always carry the same value. Offer "keep <current>" and the next
-minor (e.g. 2.0 → 2.1). On a bump, change both plists and `MARKETING_VERSION` in `project.yml`
-(read by the release checks) together, and nothing else (not `CFBundleVersion`). It must stay above the live App Store version (2.0 on both platforms).
+minor (e.g. 2.0 → 2.1). On a bump, change both plists and `MARKETING_VERSION` in
+`xFractal.xcodeproj/project.xcproj` (the project's `build-settings`, read by the release checks) together, and nothing else (not `CFBundleVersion`). It must stay above the live App Store version (2.0 on both platforms).
 
 State the version in your first message after the answer; `git tag -l "v<version>"` must be empty.
 
@@ -150,9 +150,8 @@ caffeinate -is buildlock --folder ~/Library/Containers/ch.arizonasoftware.xfract
   -destination 'platform=macOS' -derivedDataPath "$dd"
 ```
 
-macOS unit tests (82, one skipped), no simulator. Run `xcodegen generate` first if `project.yml` changed (and commit
-the regenerated project). The build must end with `** TEST BUILD SUCCEEDED **` and the run with
-`** TEST EXECUTE SUCCEEDED **` and the full count. Then the full gallery:
+macOS unit tests (82, one skipped), no simulator. The build must end with `** TEST BUILD SUCCEEDED **` and the run
+with `** TEST EXECUTE SUCCEEDED **` and the full count. Then the full gallery:
 
 ```bash
 scripts/snapshot-gallery.sh --no-open > <scratch>/gallery.log 2>&1; echo "exit $?"
@@ -212,7 +211,7 @@ those files: anything else was not covered by §5. On a resume (§2) the commit 
 straight to the push.
 
 ```bash
-git add TestFlight/WhatToTest.en-US.txt xFractal/Info-iOS.plist xFractal/Info-MAS.plist project.yml   # the version files only on a bump
+git add TestFlight/WhatToTest.en-US.txt xFractal/Info-iOS.plist xFractal/Info-MAS.plist xFractal.xcodeproj/project.xcproj   # the version files only on a bump
 git commit -m "TestFlight <version>: <one-line summary>"
 git push origin main
 ```

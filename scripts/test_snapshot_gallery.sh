@@ -1,8 +1,8 @@
 #!/bin/bash
-# Lifecycle checks for scripts/snapshot-gallery.sh (planning/gallery-scenarios-plan.md): a stub `xcrun`, `xcodebuild` and
-# `xcodegen` first on PATH answer from a state file, so no real simulator is touched. PATH is the stubs plus the system
-# directories only, so a real `simpool` / `buildlock` is never reached: the fallback cases run without them, the pool_*
-# cases add stubs of both (pool_setup).
+# Lifecycle checks for scripts/snapshot-gallery.sh (planning/gallery-scenarios-plan.md): a stub `xcrun` and `xcodebuild`
+# first on PATH answer from a state file, so no real simulator is touched. PATH is the stubs plus the system directories
+# only, so a real `simpool` / `buildlock` is never reached: the fallback cases run without them, the pool_* cases add
+# stubs of both (pool_setup).
 #
 #   scripts/test_snapshot_gallery.sh [case ...]                 # all cases, or the named ones
 #   SNAPSHOT_GALLERY_SCRIPT=/path/to/copy scripts/test_snapshot_gallery.sh   # test a mutated copy (mutation checks)
@@ -139,7 +139,6 @@ PY
 esac
 exit 0
 STUB
-    printf '#!/bin/bash\necho "xcodegen $*" >> "$STUB_LOG"\nmkdir -p xFractal.xcodeproj && touch xFractal.xcodeproj/project.pbxproj\n' > "$T/bin/xcodegen"
     # caffeinate only logs its call (the real one would hold the Mac awake until the script's pid ends).
     printf '#!/bin/bash\necho "caffeinate $*" >> "$STUB_LOG"\n' > "$T/bin/caffeinate"
     # pgrep and ps answer the process-start-time identity only when STUB_PGREP is set.
@@ -148,13 +147,11 @@ STUB
     chmod +x "$T/bin/"*
     export PATH="$T/bin:/usr/bin:/bin:/usr/sbin:/sbin"
     MARKER="$T/xfractal-snapshot-gallery.booted"
-    # The script resolves its project from its own location: a scratch tree holds the script under test, the real
-    # project.yml and a generated-looking project, so the stub xcodegen is not needed unless a case removes it.
-    TREE="$T/tree"; mkdir -p "$TREE/scripts"
+    # The script resolves its project from its own location: a scratch tree holds the script under test. The project
+    # directory stays empty: only the stub xcodebuild is given it.
+    TREE="$T/tree"; mkdir -p "$TREE/scripts" "$TREE/xFractal.xcodeproj"
     cp "$SCRIPT" "$TREE/scripts/snapshot-gallery.sh"
     cp "$ROOT/scripts/preview-gallery.py" "$ROOT/scripts/preview-luminance.swift" "$TREE/scripts/"
-    cp "$ROOT/project.yml" "$TREE/project.yml"
-    mkdir -p "$TREE/xFractal.xcodeproj"; touch "$TREE/xFractal.xcodeproj/project.pbxproj"
 }
 
 POOL_UDID="77777777-0000-0000-0000-000000000000"
@@ -597,21 +594,6 @@ failed_final_shutdown() {   # a run that reaches CHECK OK, then fails to shut do
     expect failed_final_shutdown "says how to finish" grep -q -- "--shutdown" "$T/out.log"
 }
 
-generates_project() {   # a fresh worktree has no project: xcodegen runs first
-    setup Shutdown
-    rm -rf "$TREE/xFractal.xcodeproj"
-    gallery --no-open; local status=$?
-    expect generates_project "exits zero" [ "$status" = 0 ]
-    expect generates_project "ran xcodegen before the build" bash -c 'grep -n "xcodegen\|xcodebuild" "$0" | head -1 | grep -q xcodegen' "$STUB_LOG"
-    setup Shutdown
-    rm -rf "$TREE/xFractal.xcodeproj"
-    rm "$T/bin/xcodegen"
-    PATH="$T/bin:/usr/bin:/bin" gallery --no-open; status=$?
-    expect generates_project "without xcodegen: exits non-zero" [ "$status" != 0 ]
-    expect generates_project "without xcodegen: says so" grep -q "xcodegen is not installed" "$T/out.log"
-    expect generates_project "without xcodegen: no build" not_called xcodebuild
-}
-
 # --- the pool: a lease from simpool, builds under buildlock, never a simulator of its own ---
 
 no_simctl_lifecycle() {   # $1 = case
@@ -862,7 +844,7 @@ stale_marker borrowed borrowed_run owned no_create keep_booted owned_run given_u
 appears_before_boot appears_before_build appears_before_test build_fails test_fails import_fails check_fails
 interrupted_readiness signalled_int_bootstatus signalled_int_build signalled_int_test signalled_term_bootstatus signalled_term_build
 signalled_term_test signalled_hup_bootstatus signalled_hup_build signalled_hup_test signalled_term_bootstatus_ignoring_term
-signalled_term_build_ignoring_term signalled_term_test_ignoring_term lock_held lock_holder_stale lock_names_running_run lock_holder_cleared failed_shutdown failed_final_shutdown generates_project
+signalled_term_build_ignoring_term signalled_term_test_ignoring_term lock_held lock_holder_stale lock_names_running_run lock_holder_cleared failed_shutdown failed_final_shutdown
 $POOL_CASES"
 for c in ${@:-$ALL}; do
     if declare -F "$c" > /dev/null; then "$c"; else echo "FAIL unknown case: $c"; FAILED=1; fi

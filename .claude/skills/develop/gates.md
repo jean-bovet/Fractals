@@ -134,8 +134,8 @@ rules name (digits, the minus sign, what must not mirror, the gallery's directio
   then refactor with the suite green. A bug fix starts with a test that reproduces it. Logic that seems
   untestable (gestures, Metal) is first checked for pure math that can move into `FractalMath.swift`;
   what truly is not testable is named in the plan and verified by hand (an owed check).
-- **Project:** `xcodegen generate` after any `project.yml` change, and commit the regenerated
-  `xFractal.xcodeproj` with it (the project is checked in). Settings Xcode applies go into `project.yml`.
+- **Project:** a new source file needs no project edit (synchronized folders). A project change is made in
+  `xFractal.xcodeproj/project.xcproj` (by hand or in Xcode) and committed with the step.
 - **Test gate:** the scheme, project and destination of `AGENTS.md` § Running the tests, built once and run
   without building (that section shows a plain `xcodebuild test`, which re-links and relaunches the host app
   on every run), with `<dd>` as the build folder. `xFractalTests` is hosted by the sandboxed Mac app, so the
