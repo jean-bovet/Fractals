@@ -23,7 +23,7 @@ delete `project.yml` and every trace of XcodeGen.
   both checked in (`AGENTS.md:17`, `AGENTS.md:88-90`, `README.md:23-28`, `README.md:131`, `RELEASING.md:20-21`).
 - XcodeGen cannot write `.xcproj` (yonaskolb/XcodeGen#1655). The JSON format gives what XcodeGen was for
   (readable diffs, fewer conflicts, a file an agent can edit), so the generator goes.
-- The issue's first step (maestro's `release-check` and `fleet` read `.xcproj`) is done: `maestro/bin/_xcproj.py`,
+- The issue's first step (the shared `release-check` and `fleet` tools read `.xcproj`) is done: their `_xcproj.py`,
   `release-check:79-84`, `fleet:490-494`. `catalog-sync` goes through `xcodebuild` and takes either format
   (`catalog-sync:66`).
 - Everything in the repo that names XcodeGen, `project.yml` or `project.pbxproj`:
@@ -65,7 +65,7 @@ delete `project.yml` and every trace of XcodeGen.
    SUCCEEDED **` (ad hoc, `CODE_SIGNING_ALLOWED=NO`).
 7. **Regenerating today** changes only the two schemes (`buildArchitectures = "Automatic"` added): the checked-in
    pbxproj is current. The scheme change is not wanted (it is XcodeGen's, not the format's).
-8. **Xcode Cloud** (`maestro/bin/xcode-cloud workflows xFractal-iOS`): `Default` (disabled) and `TestFlight`
+8. **Xcode Cloud** (`xcode-cloud workflows xFractal-iOS`): `Default` (disabled) and `TestFlight`
    (enabled) both on "Xcode: Latest Release (27B52)", i.e. 27.2. The issue's Xcode Cloud precondition already holds.
 9. Settings land in the JSON's project-level `build-settings` (`MARKETING_VERSION`, `CURRENT_PROJECT_VERSION`,
    `SWIFT_VERSION`, …) and per-target `build-settings`; `last-upgrade` is `27.1` (from `xcodeVersion`). No
@@ -115,7 +115,7 @@ The smallest path that ends with a JSON project in synchronized folders and no g
 ### Reuse
 
 No new code. The converter is Xcode's own (`xcodebuild -convert-project`); the synchronized folders come from
-XcodeGen's `syncedFolder`, run once; maestro's `_xcproj.py` already reads the result for `release-check` and `fleet`.
+XcodeGen's `syncedFolder`, run once; the shared `_xcproj.py` already reads the result for `release-check` and `fleet`.
 
 ## Alternatives rejected
 
@@ -150,7 +150,7 @@ converted project builds the same apps:
    and `xFractalGalleryTests` from the JSON project; the screens must not change).
 6. **Catalog:** `catalog-sync --check` reports "catalog unchanged" after step 2 (it builds both apps from the JSON
    project).
-7. **maestro reads it:** `release-check` from the worktree prints xFractal's version 2.3 and its families, and
+7. **The shared tools read it:** `release-check` from the worktree prints xFractal's version 2.3 and its families, and
    `fleet`'s language reading (`_xcproj.known_regions`) of the new file lists the nine languages (a one-line
    `python3 -c` against `_xcproj.py`).
 8. `xcodebuild -list -project xFractal.xcodeproj` names the four targets and the schemes `xFractal-MAS` and
