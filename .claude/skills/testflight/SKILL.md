@@ -159,8 +159,9 @@ scripts/snapshot-gallery.sh --no-open > <scratch>/gallery.log 2>&1; echo "exit $
 
 It must end with `CHECK OK`; the gallery page is not shown unless Jean asks. xFractal has no UI test suites.
 
-This is the only full run: `/develop` lands plans on the quick tier (the test and warnings gates) plus the gallery
-shown to Jean when the look changes. On a red run, rerun only the failing stage or test class
+This is the only full run: `/develop` lands each plan on only the tests the change needs (plus the gallery
+shown to Jean when the look changes), so this is the first run of everything since the last build. On a red
+run, rerun the failing stage or test class by name
 (the `test-without-building` command with `-only-testing:xFractalTests/<Class>`, or `scripts/snapshot-gallery.sh --only <scenarios>`); bisect across the
 plans landed since the last TestFlight build (`git log <last testflight>..HEAD`, each plan's squash commit) only
 when the cause is not obvious. The fix goes through `/develop`, then this gate reruns.
