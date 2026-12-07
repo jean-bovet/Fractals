@@ -52,7 +52,7 @@ Changes you did not make: never stash, commit, discard or include them. Name the
 ## 2. The candidate — new, resumed or nothing
 
 The marketing version is `CFBundleShortVersionString` in both Info plists, which must carry the same
-value (`/testflight` keeps `MARKETING_VERSION` in `project.yml` equal to it):
+value (`/testflight` keeps `MARKETING_VERSION` in `xFractal.xcodeproj/project.xcproj` equal to it):
 
 ```bash
 git show <candidate>:xFractal/Info-iOS.plist | grep -A1 CFBundleShortVersionString
@@ -113,7 +113,7 @@ app-store check --app xFractal-iOS --platform IOS --version <version> --families
 app-store check --app xFractal-iOS --platform MAC_OS --version <version> --families mac
 ```
 
-`release-check` reads `project.yml`; the families and version it prints may not reflect the
+`release-check` reads `project.xcproj`; the families and version it prints may not reflect the
 plists (§2 reads the version there). The families above are xFractal's.
 
 Each prints `PROBLEM`, `CHECK` and `ok` lines. What they cover, and what to judge in the `CHECK`s:

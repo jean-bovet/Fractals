@@ -1,4 +1,4 @@
-// Code-signing base for every configuration (wired via configFiles in project.yml; it sits in Config/ so the generated project does not depend on the checkout directory's name).
+// Code-signing base for every configuration (wired as the configuration file of every configuration in project.xcproj).
 //
 // The Apple Developer team is NOT committed (this repo is public). Locally it comes from the
 // git-ignored Signing.local.xcconfig (copy Signing.local.xcconfig.example); on Xcode Cloud,

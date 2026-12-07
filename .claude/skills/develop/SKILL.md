@@ -29,27 +29,27 @@ prompts and the "did it run" protocol).
 
 ## Context
 
-- **Working agreement:** `AGENTS.md` (TDD, where things live, running the tests, project
-  regeneration, platforms, preview gallery). Shipping: `RELEASING.md`.
+- **Working agreement:** `AGENTS.md` (TDD, where things live, running the tests, the project
+  file, platforms, preview gallery). Shipping: `RELEASING.md`.
 - **Invariants:** `AGENTS.md`, no ids: pure logic lives in `xFractal/FractalMath.swift` or
   `xFractal/FractalState.swift` and is tested; math stays platform-agnostic (`#if os(macOS)` /
   `#if os(iOS)` only for UI); both app targets keep product `xFractal` and bundle ID
   `ch.arizonasoftware.xfractal`, and the schemes `xFractal-MAS` and `xFractal-iOS` are never renamed
-  (Xcode Cloud uses them); no `#Preview` (every screen state is a gallery scenario); the `.xcodeproj` is
-  generated from `project.yml`; `docs/appcast.xml` is frozen (`RELEASING.md`).
+  (Xcode Cloud uses them); no `#Preview` (every screen state is a gallery scenario); the project is the
+  checked-in JSON `project.xcproj` (no generator); `docs/appcast.xml` is frozen (`RELEASING.md`).
 - **Design doc:** none. `README.md` describes the fractal families, palettes and controls; earlier
   plans in `planning/` record past decisions.
 - **Plans:** `planning/<slug>-plan.md` (e.g. `planning/gallery-scenarios-plan.md`). There is no index
   file: each plan carries its status line in its header, and that line stands in for the plans-index
   row wherever this skill mentions one.
 - **Code to search for reuse:** `xFractal/` (app sources, `Shaders.metal`), `Tests/` (macOS logic
-  tests), `GalleryTests/` (iOS gallery scenarios and harness), `scripts/`, `ci_scripts/`, `project.yml`.
+  tests), `GalleryTests/` (iOS gallery scenarios and harness), `scripts/`, `ci_scripts/`, `xFractal.xcodeproj/project.xcproj`.
 - **Docs-only paths:** `planning/`, `AGENTS.md`, `README.md`, `RELEASING.md`, `.claude/skills/`. Not
   `docs/`: it is the published website (the frozen appcast, the privacy page).
 - **Plan risks to cover:** both platforms (the Mac app and iPhone/iPad share `xFractal/`); numeric
   precision at deep zoom (double-float split, Mandelbrot perturbation) and agreement between the Swift
   math and `Shaders.metal`; saved state written by earlier versions (`Codable` state in `UserDefaults`)
-  still loading; the generated project and Xcode Cloud (`ci_scripts/ci_post_clone.sh`); public-repo
+  still loading; the project file and Xcode Cloud (`ci_scripts/ci_post_clone.sh`); public-repo
   hygiene (no team id or personal data in tracked files). xFractal has no CloudKit and no Core Data: its
   state is `Codable` in `UserDefaults`, so the shared CloudKit + Core Data checklist does not apply (this
   skill carries no copy of it).

@@ -14,7 +14,8 @@ Mandelbrot and Julia explorer for the Mac and iPhone/iPad, rendered with Metal.
   `ch.arizonasoftware.xfractal` (one universal purchase).
 - `GalleryTests/` is the **iOS** test target (`xFractalGalleryTests`, hosted by the app): the preview-gallery scenarios
   (`GalleryFixtures.swift`, `GalleryScenarios.swift`) and their harness. `Tests/` stays the macOS logic tests.
-- `xFractal.xcodeproj` is generated from `project.yml` by XcodeGen and is checked into git.
+- `xFractal.xcodeproj` is checked into git in Xcode 27.2's JSON format (`project.xcproj`), with synchronized folders: a
+  new file in `xFractal/`, `Tests/` or `GalleryTests/` joins its target(s) with no project edit.
 - `xFractal/Localizable.xcstrings`: one String Catalog for both apps. `AppStore/`: App Store descriptions, keywords,
   names, subtitles and screenshot slides. `scripts/`: gallery and Mac snapshot scripts. `planning/`: plans.
 
@@ -85,9 +86,8 @@ catalog-sync --check --skip-build   # "catalog unchanged" before committing
   When fixing a bug, the failing test must reproduce the bug *before* the fix is applied. When a behavior is hard to
   express as a test (UI gestures, Metal rendering), say so explicitly and fall back to manual verification — but check
   first that the underlying logic isn't actually pure math that *could* be lifted into `FractalMath.swift` and tested.
-- **Project regeneration.** After editing `project.yml`, run `xcodegen generate` and commit the regenerated project with
-  it; never edit the project in Xcode without carrying the change into `project.yml`. If Xcode applies new build
-  settings (e.g. "Update to Recommended Settings"), bake them into `project.yml` so they survive regeneration.
+- **The project file.** Change `xFractal.xcodeproj/project.xcproj` by hand, or in Xcode (27.2 or later), and commit it.
+  Build settings Xcode recommends are kept as Xcode writes them.
 - **Platforms.** Xcode Cloud workflows use the scheme names `xFractal-MAS` and `xFractal-iOS`: never rename them. Use
   `#if os(macOS)` / `#if os(iOS)` for platform-specific UI; keep math platform-agnostic.
 - **Languages.** English (source), French, German and Italian (the Swiss four), plus Spanish (`es`), Brazilian
