@@ -125,14 +125,26 @@ Ask the version question of §4 now, in one `AskUserQuestion` call, unless `$ARG
 The version lives in `CFBundleShortVersionString` of both `xFractal/Info-iOS.plist` and
 `xFractal/Info-MAS.plist`, which always carry the same value. Offer "keep <current>" and the next
 minor (e.g. 2.0 → 2.1). On a bump, change both plists and `MARKETING_VERSION` in
-`xFractal.xcodeproj/project.xcproj` (the project's `build-settings`, read by the release checks) together, and nothing else (not `CFBundleVersion`). It must stay above the live App Store version (2.0 on both platforms).
+`xFractal.xcodeproj/project.xcproj` (the project's `build-settings`, read by the release checks) together, and nothing else (not `CFBundleVersion`). It must stay above every version App Store Connect lists (below).
 
 State the version in your first message after the answer; `git tag -l "v<version>"` must be empty.
 
 The version belongs to the next App Store release, not to one build (this repo has `/release`):
-recommend a bump only when the current version already shipped to the App Store (it has its
-`v<version>` tag — or is 2.0, which shipped untagged); otherwise recommend keeping it, so every
-TestFlight build until `/release` shares that version. `/release` tags the version, never this skill.
+recommend a bump only when the current version already went to App Review; otherwise recommend keeping
+it, so every TestFlight build until `/release` shares that version. `/release` tags the version, never
+this skill.
+
+A git tag is not enough to tell: a version approved and held for manual release has no tag yet, and App
+Store Connect refuses every new build of it (build 229 of 2.3, 2026-12-07: archived and exported, then
+"Preparing build for App Store Connect failed"). Before asking, read the states (read-only):
+
+```bash
+~/GitHub/maestro/bin/app-store status | grep -E '^\s+[0-9.]+ \('
+```
+
+When the current version appears there on either platform in any state other than
+`PREPARE_FOR_SUBMISSION` (waiting for review, in review, pending release, ready for distribution, …),
+or has its `v<version>` tag, its train is closed: offer only the next minor.
 
 ## 5. Test gate
 
