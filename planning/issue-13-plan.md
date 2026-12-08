@@ -12,6 +12,7 @@ hands a test run's coverage to `coverage-gate check` with `scripts/coverage-thre
   also covers `Tests/` and `GalleryTests/`; the simulator lease, the test run and the release sit in one subshell,
   so the lease is given back before the gallery starts; `scripts/test_coverage.sh` tests the wrapper with a stub
   `coverage-gate` and is in the landing command (the earlier "no script test" decision is withdrawn).
+  Round 2 (Codex, on the revision's diff): nothing found, `substantive: no`. Two rounds, plan ready to implement.
 - **Revision 1** (2026-12-08): first plan, after two throw-away spikes in the scratchpad (Facts).
 
 ## Problem, with evidence
