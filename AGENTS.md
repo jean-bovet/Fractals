@@ -6,14 +6,16 @@ Mandelbrot and Julia explorer for the Mac and iPhone/iPad, rendered with Metal.
 
 - **Pure logic** (math, state transitions, journal coalescing, double-float split, Mandelbrot kernel) →
   `xFractal/FractalMath.swift` or `xFractal/FractalState.swift`. Always testable.
-- **Tests** → `Tests/*.swift`. Bundled into the `xFractalTests` macOS unit-test target (hosted by the Mac app).
+- **Tests** → `Tests/*.swift`. Built into two targets: `xFractalTests` (macOS, hosted by the Mac app) and
+  `xFractalLogicTests` (iOS, hosted by the iOS app, in the `xFractal-iOS` scheme, for code coverage). A Mac-only test
+  file wraps itself in `#if os(macOS)`.
 - **SwiftUI views, gesture wiring, Metal pipeline glue** → not unit-tested. Cover the math the gestures use; verify
   the wiring manually.
 - **Two app targets** share the `xFractal/` source tree: `xFractal-MAS` (the Mac app, sandboxed, shipped through the
   Mac App Store) and `xFractal-iOS` (iPhone/iPad). Both are product `xFractal` with bundle ID
   `ch.arizonasoftware.xfractal` (one universal purchase).
 - `GalleryTests/` is the **iOS** test target (`xFractalGalleryTests`, hosted by the app): the preview-gallery scenarios
-  (`GalleryFixtures.swift`, `GalleryScenarios.swift`) and their harness. `Tests/` stays the macOS logic tests.
+  (`GalleryFixtures.swift`, `GalleryScenarios.swift`) and their harness. `Tests/` holds the logic tests.
 - `xFractal.xcodeproj` is checked into git in Xcode 27.2's JSON format (`project.xcproj`), with synchronized folders: a
   new file in `xFractal/`, `Tests/` or `GalleryTests/` joins its target(s) with no project edit.
 - `xFractal/Localizable.xcstrings`: one String Catalog for both apps. `AppStore/`: App Store descriptions, keywords,
@@ -66,6 +68,13 @@ scripts/test_snapshot_gallery.sh                                      # lifecycl
   The sandboxed host's container is closed to other processes: the PNGs come back as base64 on stdout. Needs a Retina
   display.
 - The plan and its outcome (measurements, thresholds, findings): `planning/gallery-scenarios-plan.md`.
+
+### Coverage
+
+`scripts/coverage.sh` is the `/testflight` coverage gate: it reads the iOS test run's result bundle
+(`.build/coverage/tests.xcresult`, the run in `/testflight` §5; the Mac run writes no coverage) and checks
+`scripts/coverage-thresholds.json`. `scripts/coverage.sh --measure` prints today's numbers; `scripts/test_coverage.sh`
+tests the script with a stub `coverage-gate`.
 
 ### String Catalog
 

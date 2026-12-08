@@ -174,15 +174,17 @@ rules name (digits, the minus sign, what must not mirror, the gallery's directio
 
   ```sh
   caffeinate -is buildlock --folder <dd> -- xcodebuild -project xFractal.xcodeproj -target xFractalTests -configuration Debug SYMROOT=<dd>/build-mac COMPILER_INDEX_STORE_ENABLE=NO build
-  caffeinate -is buildlock --folder <dd> -- xcodebuild -project xFractal.xcodeproj -target xFractalGalleryTests -sdk iphonesimulator -configuration Debug SYMROOT=<dd>/build-ios COMPILER_INDEX_STORE_ENABLE=NO build
+  caffeinate -is buildlock --folder <dd> -- xcodebuild -project xFractal.xcodeproj -target xFractalGalleryTests -target xFractalLogicTests -sdk iphonesimulator -configuration Debug SYMROOT=<dd>/build-ios COMPILER_INDEX_STORE_ENABLE=NO build
   ```
 
-  (each test target builds its host app: `xFractal-MAS`, `xFractal-iOS`). Read `grep -E '(warning|error):'`
+  (each test target builds its host app: `xFractal-MAS`, `xFractal-iOS`; `Tests/` also builds for iOS as
+  `xFractalLogicTests`, so a test that only compiles on the Mac is caught here). Read `grep -E '(warning|error):'`
   of each log, after checking the exit status.
 - **Landing gate:** the test gate and the warnings gate above on a fresh `<dd>`; no UI suites (xFractal has
   none, so no device to pick); the gallery when the look changes (below).
-- **Full run:** the test gate and the full `scripts/snapshot-gallery.sh`: `/testflight` § Test gate only. No
-  coverage command.
+- **Full run:** the test gate, the iOS run of the `xFractal-iOS` scheme (`xFractalGalleryTests` and
+  `xFractalLogicTests`) with `scripts/coverage.sh`, and the full `scripts/snapshot-gallery.sh`: `/testflight`
+  § Test gate only.
 - **Running-app check:** `xFractalTests` and `scripts/snapshot-mac.sh` are hosted by the Mac app: the check
   is `pgrep -x xFractal`.
 - **Gallery:** `scripts/snapshot-gallery.sh` (the `/preview-gallery` skill), never in a step gate (a step only
@@ -195,7 +197,7 @@ rules name (digits, the minus sign, what must not mirror, the gallery's directio
   runs without a `caffeinate` prefix. Must end with `CHECK OK`. Never add a `#Preview`.
 - **Script tests:** a change under `scripts/` also runs
   `python3 -m unittest discover -s scripts -p 'test_preview_gallery.py'` and
-  `scripts/test_snapshot_gallery.sh`.
+  `scripts/test_snapshot_gallery.sh`; a change to `scripts/coverage.sh` also runs `scripts/test_coverage.sh`.
 - **Frozen appcast:** `git diff --exit-code main -- docs/appcast.xml` must be clean.
 - **String Catalog:** `xFractal/Localizable.xcstrings` (one catalog for both apps); the `catalog-sync`
   commands are in `AGENTS.md` § Languages. The translations are French, German, Italian, Spanish, Brazilian
