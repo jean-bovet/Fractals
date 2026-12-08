@@ -61,10 +61,13 @@ setup; mkdir "$T/other.xcresult"; touch "$T/other.xcresult"
 [ "$(run "$T/other.xcresult")" = 0 ] || fail "argument bundle: exit 0"
 case "$(calls)" in "check --export $T/other.xcresult "*) ;; *) fail "argument bundle: passed on ($(calls))";; esac
 
-# 6. --measure calls measure --sources xFractal and exits 0, whatever the gate says
+# 6. --measure calls measure --sources xFractal; the gate's status is the script's
 setup; touch "$T/.build/coverage/tests.xcresult"; STUB_STATUS=0
 [ "$(run --measure)" = 0 ] || fail "--measure: exit 0"
 case "$(calls)" in "measure --export $T/.build/coverage/tests.xcresult --root $T --sources xFractal --extension .swift") ;; *) fail "--measure: arguments ($(calls))";; esac
+
+STUB_STATUS=1
+[ "$(run --measure)" = 1 ] || fail "--measure: gate status 1 is the script's"
 
 [ "$FAILED" = 0 ] && echo OK
 exit "$FAILED"

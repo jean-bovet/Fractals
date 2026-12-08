@@ -174,8 +174,7 @@ rules name (digits, the minus sign, what must not mirror, the gallery's directio
 
   ```sh
   caffeinate -is buildlock --folder <dd> -- xcodebuild -project xFractal.xcodeproj -target xFractalTests -configuration Debug SYMROOT=<dd>/build-mac COMPILER_INDEX_STORE_ENABLE=NO build
-  caffeinate -is buildlock --folder <dd> -- xcodebuild -project xFractal.xcodeproj -target xFractalGalleryTests -sdk iphonesimulator -configuration Debug SYMROOT=<dd>/build-ios COMPILER_INDEX_STORE_ENABLE=NO build
-  caffeinate -is buildlock --folder <dd> -- xcodebuild -project xFractal.xcodeproj -target xFractalLogicTests -sdk iphonesimulator -configuration Debug SYMROOT=<dd>/build-ios-logic COMPILER_INDEX_STORE_ENABLE=NO build
+  caffeinate -is buildlock --folder <dd> -- xcodebuild -project xFractal.xcodeproj -target xFractalGalleryTests -target xFractalLogicTests -sdk iphonesimulator -configuration Debug SYMROOT=<dd>/build-ios COMPILER_INDEX_STORE_ENABLE=NO build
   ```
 
   (each test target builds its host app: `xFractal-MAS`, `xFractal-iOS`; `Tests/` also builds for iOS as
