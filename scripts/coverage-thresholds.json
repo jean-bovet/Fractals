@@ -1,0 +1,13 @@
+{
+  "sources": ["xFractal"],
+  "groups": {
+    "FractalMath": { "paths": ["xFractal/FractalMath.swift"], "min": 100 },
+    "FractalState": { "paths": ["xFractal/FractalState.swift"], "min": 97 },
+    "FractalRenderer": { "paths": ["xFractal/FractalRenderer.swift"], "min": 67 }
+  },
+  "exclude": [
+    { "path": "xFractal/ContentView.swift", "reason": "SwiftUI views: no logic to unit-test, every screen state is a preview-gallery scenario" },
+    { "path": "xFractal/FractalView.swift", "reason": "The MTKView wrapper and its gesture wiring: glue, verified by hand and by the gallery" },
+    { "path": "xFractal/xFractalApp.swift", "reason": "The app's entry point: no logic" }
+  ]
+}

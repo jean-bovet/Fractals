@@ -50,6 +50,17 @@
                ReferencedContainer = "container:xFractal.xcodeproj">
             </BuildableReference>
          </TestableReference>
+         <TestableReference
+            skipped = "NO"
+            parallelizable = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "7D3A9E1F5C0B42A86E91D3C4"
+               BuildableName = "xFractalLogicTests.xctest"
+               BlueprintName = "xFractalLogicTests"
+               ReferencedContainer = "container:xFractal.xcodeproj">
+            </BuildableReference>
+         </TestableReference>
       </Testables>
       <CommandLineArguments>
       </CommandLineArguments>

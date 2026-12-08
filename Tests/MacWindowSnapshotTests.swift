@@ -1,3 +1,4 @@
+#if os(macOS)
 import XCTest
 import SwiftUI
 import AppKit
@@ -263,3 +264,4 @@ final class MacWindowSnapshotTests: XCTestCase {
         init(_ description: String) { self.description = description }
     }
 }
+#endif

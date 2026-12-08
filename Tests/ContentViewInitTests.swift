@@ -1,3 +1,4 @@
+#if os(macOS)
 import XCTest
 import SwiftUI
 import AppKit
@@ -32,3 +33,4 @@ final class ContentViewInitTests: XCTestCase {
         }
     }
 }
+#endif
