@@ -151,7 +151,28 @@ caffeinate -is buildlock --folder ~/Library/Containers/ch.arizonasoftware.xfract
 ```
 
 macOS unit tests (82, one skipped), no simulator. The build must end with `** TEST BUILD SUCCEEDED **` and the run
-with `** TEST EXECUTE SUCCEEDED **` and the full count. Then the full gallery:
+with `** TEST EXECUTE SUCCEEDED **` and the full count. Then the same logic tests on the iOS Simulator, where code coverage works (the Mac run
+writes none), and the coverage gate on that run's result bundle:
+
+```bash
+caffeinate -is buildlock --folder "$dd" -- \
+  xcodebuild build-for-testing -project xFractal.xcodeproj -scheme xFractal-iOS -configuration Debug \
+  -destination 'generic/platform=iOS Simulator' -derivedDataPath "$dd" -enableCodeCoverage YES
+rm -rf .build/coverage && mkdir -p .build/coverage   # xcodebuild refuses an existing result bundle
+(   # a subshell: its exit gives the simulator back before the gallery asks the pool for one
+  udid=$(simpool acquire --spec iphone --pid $$) || exit 1
+  trap 'simpool release "$udid" --app ch.arizonasoftware.xfractal' EXIT
+  caffeinate -is buildlock --folder "$dd" --no-slot -- \
+    xcodebuild test-without-building -project xFractal.xcodeproj -scheme xFractal-iOS -configuration Debug \
+    -destination "id=$udid" -parallel-testing-enabled NO -collect-test-diagnostics never -derivedDataPath "$dd" \
+    -enableCodeCoverage YES -resultBundlePath "$PWD/.build/coverage/tests.xcresult"
+)
+scripts/coverage.sh > <scratch>/coverage.log 2>&1; echo "exit $?"
+```
+
+The run must end with `** TEST EXECUTE SUCCEEDED **` and two `Executed` totals: the gallery bundle (36 tests, 3
+skipped) and the logic bundle (`xFractalLogicTests`, 79 tests, the `Tests/` folder minus the Mac-only files); then
+`scripts/coverage.sh` exits 0 with its three group lines. Then the full gallery:
 
 ```bash
 scripts/snapshot-gallery.sh --no-open > <scratch>/gallery.log 2>&1; echo "exit $?"
@@ -166,13 +187,28 @@ run, rerun the failing stage or test class by name
 plans landed since the last TestFlight build (`git log <last testflight>..HEAD`, each plan's squash commit) only
 when the cause is not obvious. The fix goes through `/develop`, then this gate reruns.
 
-**Coverage gate.** None yet, and not for lack of logic (`FractalMath.swift`, `FractalState.swift` and
-`FractalRenderer.swift` are what a gate would measure, with `scripts/coverage.sh` and
-`scripts/coverage-thresholds.json` as in the other apps). `xFractalTests` is hosted by the sandboxed Mac app, and a
-run with `-enableCodeCoverage YES` (tried 2026-12-02, Xcode 27.2, built once then run, and as a plain
-`xcodebuild test`) passes its 82 tests but writes no profile data: the result bundle has no coverage archive, so
-there is nothing to check. The gate comes with a test bundle that is not hosted by the sandboxed app, or an
-iOS Simulator run of the same tests.
+**Coverage gate.** Part of the full run: a logic line no test runs is a result nobody checked.
+`scripts/coverage.sh` (no arguments; exit 0 green, anything else is a red gate) measures line coverage of the
+repo's logic and hands the export to `coverage-gate check` (on PATH) with `scripts/coverage-thresholds.json`: a
+minimum per group of files, and exclusions that each carry a written reason. Every Swift file under `xFractal/` is in
+one group or excluded, so a new file cannot slip past (the gate exits 2 until it is placed).
+
+- The app is not tested a third time: the iOS run above has code coverage on (`-enableCodeCoverage YES`) and the
+  script reads its `.xcresult` (`.build/coverage/tests.xcresult`). It fails (exit 2) when the bundle is missing or
+  older than a Swift file of `xFractal/`, `Tests/` or `GalleryTests/`. `scripts/coverage.sh --measure` prints today's
+  numbers without checking; `scripts/test_coverage.sh` tests the script itself.
+- Below a minimum: stop, like any red stage. The fix is a test, through `/develop`. Never lower a minimum, add an
+  exclusion or move a file out of the measured folder to get a green run: those are Jean's decisions. A minimum
+  starts at what the repo measured when the gate was added, rounded down to a whole percent, and only goes up.
+- When a group measures a whole percent or more above its minimum, say so in the report (§10), so Jean can raise it;
+  do not raise it in the release commit.
+- This repo: groups `FractalMath` (minimum 100), `FractalState` (97) and `FractalRenderer` (67), set 2026-12-08 on
+  measures of 100.00%, 97.25% and 67.42%. Excluded, each with its reason in the file: `ContentView.swift`,
+  `FractalView.swift`, `xFractalApp.swift` (views and glue). Why the iOS run: `xFractalTests` is hosted by the
+  sandboxed Mac app and a Mac run with `-enableCodeCoverage YES` writes no profile data (tried 2026-12-02, Xcode
+  27.2), so `Tests/` also builds into `xFractalLogicTests`, an iOS target of the `xFractal-iOS` scheme.
+  `FractalRenderer.swift`'s lines run because the hosted app draws while the tests run: if its number drops with no
+  code change, look there first.
 
 Stop on failure. Never gate on an Xcode Cloud run here (see "How a build reaches TestFlight").
 
@@ -264,6 +300,7 @@ background watcher, no "still running" check-ins. Report right away:
 
 - the release commit's sha, the range that went out, the version;
 - the §5 test gate's result on that tree: each part's summary line (tests run, warnings);
+- the coverage gate's line per group (measured, minimum), naming any group a whole percent above its minimum;
 - that pushing `testflight` started the archive, and where to follow it: App Store Connect ▸ the
   app ▸ Xcode Cloud ▸ Builds shows the run and its build number (never predict it); the
   TestFlight group gets the build when processing ends, with the notes as "What to Test";
