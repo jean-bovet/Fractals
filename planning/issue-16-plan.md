@@ -1,6 +1,6 @@
 # Issue #16: move the privacy policy to jean-bovet.ch and fix its Network access text
 
-Status: plan revision 2 (2026-12-09), not implemented.
+Status: plan revision 3 (2026-12-09), not implemented.
 
 GitHub issue jean-bovet/xFractal#16. The privacy policy moves from GitHub Pages to
 `https://jean-bovet.ch/xfractal/privacy/`, its "Network access" section is corrected to cover the Mac App Store
@@ -8,6 +8,11 @@ app, and this repository's links and release flow point at the new address. No S
 
 ## Revision history
 
+- **Revision 3** (2026-12-09), Codex plan review round 2, on revision 2's diff (no blocker, 3 should-fix and 1
+  simpler, all accepted, all about the landing command): `README.md` must hold the exact line `Privacy policy:
+  <URL>`; the release skill is checked for all its edits (the new address at least twice, `docs/privacy.html`
+  named once only, as the pointer); `release-check` must also exit 0; the literal checks use `git grep -F`. No
+  third round: nothing open is a blocker. Two rounds ran, both by Codex.
 - **Revision 2** (2026-12-09), Codex plan review round 1 (no blocker, 2 should-fix, both accepted): the landing
   command now checks each changed file for what it must hold (the link in `docs/index.html` and `README.md`, the
   pointer's refresh, canonical and visible link, the release skill's `--privacy-url`) and runs `release-check`;
@@ -83,11 +88,12 @@ It lands only after PR A is deployed (see Order).
 4. `.claude/skills/release/SKILL.md`:
    - `:17` — the policy is `https://jean-bovet.ch/xfractal/privacy/`, its source is in the website's repository;
      `docs/privacy.html` is a pointer to it and is never deleted.
-   - `:171` — the question names the page on jean-bovet.ch instead of `docs/privacy.html`.
+   - `:171` — the question names "the privacy policy on jean-bovet.ch" instead of `docs/privacy.html`.
    - `:250` — `--privacy-url https://jean-bovet.ch/xfractal/privacy/`. This `metadata` call runs for both platforms
      at every release (§6), so the next release sets the new address in every locale with no extra step, and
      `app-store check` then verifies it answers 200. Nothing is written to App Store Connect before that.
-   - `:308` — a changed policy is edited in the website's repository and deployed there, not in `docs/`.
+   - `:308` — a changed policy is edited in the website's repository and deployed there. After these edits the
+     skill names `docs/privacy.html` once only (`:17`, as the pointer), which the landing command counts.
 5. `RELEASING.md`: two lines after line 40 saying where the policy is published and that `docs/privacy.html` is a
    pointer that stays. `.claude/skills/develop/SKILL.md:48`: "the privacy page" becomes "the pointer to the privacy
    page".
@@ -147,7 +153,7 @@ pages and documentation). The checks are commands, each one-line:
 
 Landing command for PR B, on one line (run from the worktree root; it fails until PR A is deployed):
 
-`U=https://jean-bovet.ch/xfractal/privacy/; git diff --check && ! git grep -n "jean-bovet.github.io/xFractal/privacy" -- . ':!planning' && ! git grep -n "privacy.html" -- docs/index.html README.md && git grep -q "href=\"$U\"" -- docs/index.html && git grep -q "$U" -- README.md && git grep -q "http-equiv=\"refresh\" content=\"0; url=$U\"" -- docs/privacy.html && git grep -q "rel=\"canonical\" href=\"$U\"" -- docs/privacy.html && git grep -q "<a href=\"$U\"" -- docs/privacy.html && git grep -q -e "--privacy-url $U" -- .claude/skills/release/SKILL.md && git diff --quiet main -- docs/appcast.xml && ! ~/GitHub/maestro/bin/release-check | grep PROBLEM && test "$(curl -sS -o /dev/null -w '%{http_code}' "$U")" = 200 && curl -fsS "$U" | grep -q "no network connection of its own" && echo LANDING OK`
+`U=https://jean-bovet.ch/xfractal/privacy/; K=.claude/skills/release/SKILL.md; git diff --check && ! git grep -nF "jean-bovet.github.io/xFractal/privacy" -- . ':!planning' && ! git grep -nF "privacy.html" -- docs/index.html README.md && git grep -qF "href=\"$U\"" -- docs/index.html && git grep -qF "Privacy policy: <$U>" -- README.md && git grep -qF "http-equiv=\"refresh\" content=\"0; url=$U\"" -- docs/privacy.html && git grep -qF "rel=\"canonical\" href=\"$U\"" -- docs/privacy.html && git grep -qF "<a href=\"$U\"" -- docs/privacy.html && git grep -qF -e "--privacy-url $U" -- $K && test "$(grep -cF "$U" $K)" -ge 2 && test "$(grep -cF "docs/privacy.html" $K)" = 1 && git diff --quiet main -- docs/appcast.xml && R=$(~/GitHub/maestro/bin/release-check) && ! printf '%s\n' "$R" | grep PROBLEM && test "$(curl -sS -o /dev/null -w '%{http_code}' "$U")" = 200 && curl -fsS "$U" | grep -qF "no network connection of its own" && echo LANDING OK`
 
 The pointer page is written to match it: `<link rel="canonical" href="…">`, `<meta http-equiv="refresh" content="0; url=…">`
 and `<a href="…">`, attributes in that order.
