@@ -45,7 +45,7 @@ prompts and the "did it run" protocol).
 - **Code to search for reuse:** `xFractal/` (app sources, `Shaders.metal`), `Tests/` (macOS logic
   tests), `GalleryTests/` (iOS gallery scenarios and harness), `scripts/`, `ci_scripts/`, `xFractal.xcodeproj/project.xcproj`.
 - **Docs-only paths:** `planning/`, `AGENTS.md`, `README.md`, `RELEASING.md`, `.claude/skills/`. Not
-  `docs/`: it is the published website (the frozen appcast, the privacy page).
+  `docs/`: it is the published website (the frozen appcast, the pointer to the privacy page).
 - **Plan risks to cover:** both platforms (the Mac app and iPhone/iPad share `xFractal/`); numeric
   precision at deep zoom (double-float split, Mandelbrot perturbation) and agreement between the Swift
   math and `Shaders.metal`; saved state written by earlier versions (`Codable` state in `UserDefaults`)
