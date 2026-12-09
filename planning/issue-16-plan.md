@@ -1,6 +1,6 @@
 # Issue #16: move the privacy policy to jean-bovet.ch and fix its Network access text
 
-Status: plan revision 1 (2026-12-09), not implemented.
+Status: plan revision 2 (2026-12-09), not implemented.
 
 GitHub issue jean-bovet/xFractal#16. The privacy policy moves from GitHub Pages to
 `https://jean-bovet.ch/xfractal/privacy/`, its "Network access" section is corrected to cover the Mac App Store
@@ -8,6 +8,10 @@ app, and this repository's links and release flow point at the new address. No S
 
 ## Revision history
 
+- **Revision 2** (2026-12-09), Codex plan review round 1 (no blocker, 2 should-fix, both accepted): the landing
+  command now checks each changed file for what it must hold (the link in `docs/index.html` and `README.md`, the
+  pointer's refresh, canonical and visible link, the release skill's `--privacy-url`) and runs `release-check`;
+  the gate on the deployed page asserts HTTP 200 itself, not only a successful `curl`.
 - **Revision 1** (2026-12-09): first plan.
 
 ## Problem, with evidence
@@ -126,19 +130,27 @@ pages and documentation). The checks are commands, each one-line:
   `npx serve out` and open `/xfractal/privacy/` and `/privacy/` (the list shows xFractal), light and dark.
   `grep -c "no network connection of its own" out/xfractal/privacy/index.html` prints 1;
   `grep -c "xfractal/privacy" out/sitemap.xml` prints 1.
-- After the deploy (the gate of Order step 3):
-  `curl -fsS https://jean-bovet.ch/xfractal/privacy/ | grep -c "no network connection of its own"` prints 1.
+- After the deploy (the gate of Order step 3), with `U=https://jean-bovet.ch/xfractal/privacy/`:
+  `curl -sS -o /dev/null -w '%{http_code}' "$U"` prints exactly `200` (no redirect followed), and
+  `curl -fsS "$U" | grep -c "no network connection of its own"` prints 1.
 - PR B: `git diff --check`; `git grep -n "jean-bovet.github.io/xFractal/privacy" -- . ':!planning'` prints
   nothing; `git grep -n "privacy.html" -- docs/index.html README.md` prints nothing;
   `git diff --quiet main -- docs/appcast.xml` (the frozen file is untouched);
-  `~/GitHub/maestro/bin/release-check` reports no new problem (retired domains, email addresses).
+  `~/GitHub/maestro/bin/release-check` prints no `PROBLEM` line (retired domains, email addresses; it prints
+  `0 problem(s)` on `main` today). Each changed file is also checked for what it must hold: the new address as
+  the link in `docs/index.html`, in `README.md` and in the release skill's `--privacy-url`, and in
+  `docs/privacy.html` the refresh, the canonical link and the visible link.
 - After PR B is on `main` and GitHub Pages has published: `curl -fsS -o /dev/null -w '%{http_code}'
   https://jean-bovet.github.io/xFractal/privacy.html` prints 200, and the page opened in Safari lands on the new
   address.
 - By hand, once: read the published page against the text above (a legal text; nothing automatic judges it).
 
-Landing command for PR B, on one line:
-`git diff --check && ! git grep -n "jean-bovet.github.io/xFractal/privacy" -- . ':!planning' && git diff --quiet main -- docs/appcast.xml && curl -fsS https://jean-bovet.ch/xfractal/privacy/ | grep -q "no network connection of its own"`
+Landing command for PR B, on one line (run from the worktree root; it fails until PR A is deployed):
+
+`U=https://jean-bovet.ch/xfractal/privacy/; git diff --check && ! git grep -n "jean-bovet.github.io/xFractal/privacy" -- . ':!planning' && ! git grep -n "privacy.html" -- docs/index.html README.md && git grep -q "href=\"$U\"" -- docs/index.html && git grep -q "$U" -- README.md && git grep -q "http-equiv=\"refresh\" content=\"0; url=$U\"" -- docs/privacy.html && git grep -q "rel=\"canonical\" href=\"$U\"" -- docs/privacy.html && git grep -q "<a href=\"$U\"" -- docs/privacy.html && git grep -q -e "--privacy-url $U" -- .claude/skills/release/SKILL.md && git diff --quiet main -- docs/appcast.xml && ! ~/GitHub/maestro/bin/release-check | grep PROBLEM && test "$(curl -sS -o /dev/null -w '%{http_code}' "$U")" = 200 && curl -fsS "$U" | grep -q "no network connection of its own" && echo LANDING OK`
+
+The pointer page is written to match it: `<link rel="canonical" href="…">`, `<meta http-equiv="refresh" content="0; url=…">`
+and `<a href="…">`, attributes in that order.
 
 ## Invariants
 
