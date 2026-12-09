@@ -40,7 +40,7 @@ app, and this repository's links and release flow point at the new address. No S
 
 Two pull requests, one per repository. The text lives in one place only, the website.
 
-### PR A — the website (jean-bovet.ch's own repository, private, listed in maestro's `repos.yaml`)
+### PR A — the website (jean-bovet.ch's own repository, private)
 
 A small pull request of three files, following that repository's own `AGENTS.md` (gates: `npm run build`,
 `npm run lint`, `npm run typecheck`, a local preview in light and dark mode).
@@ -142,7 +142,7 @@ pages and documentation). The checks are commands, each one-line:
 - PR B: `git diff --check`; `git grep -n "jean-bovet.github.io/xFractal/privacy" -- . ':!planning'` prints
   nothing; `git grep -n "privacy.html" -- docs/index.html README.md` prints nothing;
   `git diff --quiet main -- docs/appcast.xml` (the frozen file is untouched);
-  `~/GitHub/maestro/bin/release-check` prints no `PROBLEM` line (retired domains, email addresses; it prints
+  `release-check (the owner's tool)` prints no `PROBLEM` line (retired domains, email addresses; it prints
   `0 problem(s)` on `main` today). Each changed file is also checked for what it must hold: the new address as
   the link in `docs/index.html`, in `README.md` and in the release skill's `--privacy-url`, and in
   `docs/privacy.html` the refresh, the canonical link and the visible link.
@@ -153,7 +153,7 @@ pages and documentation). The checks are commands, each one-line:
 
 Landing command for PR B, on one line (run from the worktree root; it fails until PR A is deployed):
 
-`U=https://jean-bovet.ch/xfractal/privacy/; K=.claude/skills/release/SKILL.md; git diff --check && ! git grep -nF "jean-bovet.github.io/xFractal/privacy" -- . ':!planning' && ! git grep -nF "privacy.html" -- docs/index.html README.md && git grep -qF "href=\"$U\"" -- docs/index.html && git grep -qF "Privacy policy: <$U>" -- README.md && git grep -qF "http-equiv=\"refresh\" content=\"0; url=$U\"" -- docs/privacy.html && git grep -qF "rel=\"canonical\" href=\"$U\"" -- docs/privacy.html && git grep -qF "<a href=\"$U\"" -- docs/privacy.html && git grep -qF -e "--privacy-url $U" -- $K && test "$(grep -cF "$U" $K)" -ge 2 && test "$(grep -cF "docs/privacy.html" $K)" = 1 && git diff --quiet main -- docs/appcast.xml && R=$(~/GitHub/maestro/bin/release-check) && ! printf '%s\n' "$R" | grep PROBLEM && test "$(curl -sS -o /dev/null -w '%{http_code}' "$U")" = 200 && curl -fsS "$U" | grep -qF "no network connection of its own" && echo LANDING OK`
+`U=https://jean-bovet.ch/xfractal/privacy/; K=.claude/skills/release/SKILL.md; git diff --check && ! git grep -nF "jean-bovet.github.io/xFractal/privacy" -- . ':!planning' && ! git grep -nF "privacy.html" -- docs/index.html README.md && git grep -qF "href=\"$U\"" -- docs/index.html && git grep -qF "Privacy policy: <$U>" -- README.md && git grep -qF "http-equiv=\"refresh\" content=\"0; url=$U\"" -- docs/privacy.html && git grep -qF "rel=\"canonical\" href=\"$U\"" -- docs/privacy.html && git grep -qF "<a href=\"$U\"" -- docs/privacy.html && git grep -qF -e "--privacy-url $U" -- $K && test "$(grep -cF "$U" $K)" -ge 2 && test "$(grep -cF "docs/privacy.html" $K)" = 1 && git diff --quiet main -- docs/appcast.xml && R=$(release-check (the owner's tool)) && ! printf '%s\n' "$R" | grep PROBLEM && test "$(curl -sS -o /dev/null -w '%{http_code}' "$U")" = 200 && curl -fsS "$U" | grep -qF "no network connection of its own" && echo LANDING OK`
 
 The pointer page is written to match it: `<link rel="canonical" href="…">`, `<meta http-equiv="refresh" content="0; url=…">`
 and `<a href="…">`, attributes in that order.
