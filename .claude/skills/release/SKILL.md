@@ -14,7 +14,7 @@ allowed-tools: Read, Edit, Write, Bash, AskUserQuestion
   universal purchase), but App Store Connect keeps **one version per platform**: every `app-store`
   step below runs once for `--platform IOS` and once for `--platform MAC_OS`, and Jean submits each
   platform's version.
-- The App Store setup: `RELEASING.md`. The privacy policy page is `docs/privacy.html` (GitHub Pages).
+- The App Store setup: `RELEASING.md`. The privacy policy is `https://jean-bovet.ch/xfractal/privacy/`; its source is in the website's repository. `docs/privacy.html` (GitHub Pages) is a pointer to it and is never deleted.
 - No `release` branch: the `v<version>` tag marks the published commit. The `v1.0` tag is older: it
   marks the Mac DMG published with Sparkle (frozen, see `RELEASING.md`), not an App Store release.
 
@@ -168,8 +168,8 @@ Ask with `AskUserQuestion`, in one call (skip what Jean already answered):
 2. **Screenshots** — §2b proved an iPhone 6.9", an iPad 13" and a Mac set exist; did the UI change
    enough to retake any of them (`/preview-gallery` shows the iPhone screens)?
 3. **Description** — does a new feature, or a change on one platform, belong in it?
-4. **Privacy policy** — does the range change what the app stores or sends, so `docs/privacy.html`
-   and the App Privacy label must change?
+4. **Privacy policy** — does the range change what the app stores or sends, so the privacy policy
+   on jean-bovet.ch and the App Privacy label must change?
 
 ## 4. App Store notes (STOP for review)
 
@@ -247,7 +247,7 @@ app-store metadata --app xFractal-iOS --platform <P> --version <version> \
     --description he=AppStore/description-<p>-he.txt \
     --keywords "<locale>=…" … \
     --support-url https://github.com/jean-bovet/xFractal --marketing-url https://github.com/jean-bovet/xFractal \
-    --privacy-url https://jean-bovet.github.io/xFractal/privacy.html \
+    --privacy-url https://jean-bovet.ch/xfractal/privacy/ \
     --review-contact-email <apple-review address>   # from the global working agreement's contacts
 app-store prepare …                      # the same prepare again: gives the added locales their What's New
 app-store age-rating --app xFractal-iOS --set socialMediaAgeRestricted=false   # once (the app info is shared); 2.0 left it unanswered
@@ -305,8 +305,8 @@ Then list Jean's manual steps:
 - submit version `<version>` for review, each platform separately (the `IOS` and the `MAC_OS`
   version);
 - switch the release type when `app-store status` shows the wrong `releaseType=` (above);
-- the privacy policy changed (§3 answer 4): `docs/privacy.html`, committed and pushed on `main`
-  (GitHub Pages publishes it), and the App Privacy label in App Store Connect.
+- the privacy policy changed (§3 answer 4): edited in the website's repository and deployed there, and the App
+  Privacy label in App Store Connect.
 
 **Stop here** until Jean says App Review approved the version (or he released it). On a rejection
 that needs a code change: land the fix, `/testflight` (same version), then `/release` again.

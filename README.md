@@ -14,6 +14,8 @@ xFractal ships through the App Store for Mac, iPhone and iPad, as one universal 
 
 Version 1.0 of the Mac app was also published as a direct-download DMG (the `v1.0` GitHub release). That channel is closed: it gets no further updates, so install the App Store version instead.
 
+Privacy policy: <https://jean-bovet.ch/xfractal/privacy/>
+
 ## Build from source
 
 ```sh

@@ -39,6 +39,9 @@ App Store release does.
 `xFractal/PrivacyInfo.xcprivacy` declares the one required-reason API the app uses (`UserDefaults`, reason `CA92.1`).
 Update it if new required-reason APIs are added.
 
+The privacy policy is published at https://jean-bovet.ch/xfractal/privacy/ (its source is in the website's repository).
+`docs/privacy.html` is a pointer to it that stays published, because the App Store page of earlier versions and outside links keep the old address.
+
 ## The frozen appcast (`docs/appcast.xml`)
 
 Version 1.0 of the Mac app was also published as a direct-download DMG (the `v1.0` tag and its GitHub release) that
