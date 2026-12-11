@@ -55,8 +55,11 @@ git ls-remote --exit-code --heads origin testflight  # exit 2: no such branch ye
 git fetch origin main testflight --tags              # tags pushed from elsewhere, for §4
 git rev-list --count main..origin/main               # must be 0 (main not behind)
 git merge-base --is-ancestor origin/testflight main  # must succeed
+for t in xcodebuild buildlock simpool caffeinate coverage-gate python3; do command -v "$t" >/dev/null || echo "missing: $t"; done
 ```
 
+- A tool the full run needs (the six above: everything §5 calls, `coverage-gate` through `scripts/coverage.sh`)
+  missing from PATH: stop before any change and tell Jean how to install it (the global rules).
 - Changes you did not make (modified or untracked files): never stash, commit, discard or include
   them. Name them and ask Jean what to do.
 - `origin/testflight` not an ancestor of `main`: something else was pushed there; Jean sorts it out
@@ -124,7 +127,8 @@ Ask the version question of §4 now, in one `AskUserQuestion` call, unless `$ARG
 
 The version lives in `CFBundleShortVersionString` of both `xFractal/Info-iOS.plist` and
 `xFractal/Info-MAS.plist`, which always carry the same value. Offer "keep <current>" and the next
-minor (e.g. 2.0 → 2.1). On a bump, change both plists and `MARKETING_VERSION` in
+minor (e.g. 2.0 → 2.1). On a bump, right after the answer and before §5's full run (which tests the bump,
+uncommitted), change both plists and `MARKETING_VERSION` in
 `xFractal.xcodeproj/project.xcproj` (the project's `build-settings`, read by the release checks) together, and nothing else (not `CFBundleVersion`). It must stay above the live App Store version (2.0 on both platforms).
 
 State the version in your first message after the answer; `git tag -l "v<version>"` must be empty.
@@ -135,6 +139,11 @@ recommend a bump only when the current version already shipped to the App Store 
 TestFlight build until `/release` shares that version. `/release` tags the version, never this skill.
 
 ## 5. Test gate
+
+The full run tests the tree that goes out: `HEAD` plus the §4 bump, made before the run and not yet committed. Any
+other step that edits shipped sources (a translation audit that fills the catalog, say) also runs before the full
+run, never after it. The release commit (§7) then adds only what the full run tested: the bump, such a step's
+edits, and the notes files, which no target builds.
 
 Built once, then run without building (`xFractalTests` is hosted by the Mac app: a plain `xcodebuild test`
 re-links and relaunches it on every run):
