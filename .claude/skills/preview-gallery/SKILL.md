@@ -67,11 +67,13 @@ a `#Preview` to the app.
 The shared rules' done lines, lock holder line and boundary line are in this repo's scripts (issue #10,
 `planning/gallery-shared-rules-plan.md`): `CHECK OK` is followed by one `<slug> skipped: <why>` line per skipped card,
 and an `--only` run's import line ends `: <r> card(s) rendered, <k> kept from earlier imports`; a lock wait that
-times out exits 75 naming the holder (`pid <n> · <checkout> · since <time>`, or `holder not recorded` when the holder
-wrote no line: an older copy of the script, a bare `lockf`); the gallery test ends with
+times out exits 75 naming the holder (`pid <n> · <checkout> · since <start>`, `<start>` being that pid's
+`LC_ALL=C ps -o lstart=`, quoted only while the pid is alive with that start time; otherwise `holder unknown`: an older
+copy of the script, a bare `lockf`, a reused pid); the gallery test ends with
 `gallery: boundaries isolation=<n> network=<n>` (`GalleryTests/GalleryBoundaries.swift`: `isolation` counts the app's
 two saved values changed in the real `UserDefaults.standard`, `network` the requests that reached `URLSession.shared`,
-each refused), and the script fails the run before the import unless the line is there with both counters at zero.
+each refused), and the script fails the run before the import unless the line is there exactly once with both counters
+at zero. The app has no map view (no `import MapKit`), so the MapKit rule below has nothing to declare here.
 
 The lock is held by a holder process, `scripts/gallery-lock.py` (issue #20): the script takes it first by becoming the
 holder (`exec`, same pid) and runs again as its child. The holder keeps the lock until the child's cleanup is over,
@@ -109,6 +111,14 @@ scripts/snapshot-gallery.sh --no-open           # do not open the page (agents, 
   process owns the lock and the script runs under it: a bare `lockf` dies with the script's process group and
   lets go before the cleanup is over, while a holder keeps the lock until the cleanup ends and frees it within a
   second when the script is killed outright.
+  - **The holder is named**: each holder writes one line, `pid <n> · <checkout> · since <start time>`, into a note
+    next to the lock (xFractal: into the lock file itself), and both the waiting and the exit-75 messages quote it,
+    but only when that pid is alive and its start time (`LC_ALL=C ps -o lstart= -p <pid>`) matches the note's (a
+    reused pid is not the holder); otherwise they say `holder unknown`.
+  - **75 means the gallery lock, nothing else.** When the pool or a build slot gives up later in the run (they also
+    use 75), the script exits 1, so a caller never mistakes it for a busy gallery.
+  - **A caller that passes `SIMULATOR_UDID` never waits**: it holds a lease the script cannot give back, so a held
+    lock is exit 75 at once.
 - **iPhone Duo** (`--device duo`, pool spec `duo`, iOS 27.1): `simctl` cannot fold or unfold a simulator (Xcode 27.1),
   so it stays folded. The phone-sized scenarios render on the outer display (466 x 678 pt, compact width, the status
   bar on the side); the script asserts that size before labelling the captures. The inner display's poses are
@@ -137,11 +147,14 @@ booted and shut down by the script, marker `${TMPDIR}/xfractal-snapshot-gallery.
 
 Lifecycle (tested by `scripts/test_snapshot_gallery.sh` with stub `xcrun`, `xcodebuild`, `simpool` and `buildlock`, PATH
 limited to the stubs and the system directories): one run at a time (the holder's flock in the shared git directory, 10
-minutes (`XFRACTAL_SNAPSHOT_LOCK_WAIT` seconds), then exit 75 naming the holder; the holding run writes its line into the
+minutes (`XFRACTAL_SNAPSHOT_LOCK_WAIT` seconds), then exit 75 naming the holder, or `holder unknown` for a dead pid, a
+start time that differs or no line; with `SIMULATOR_UDID`, exit 75 at once; the holding run writes its line into the
 lock file and it is emptied when the run ends; the lock stays held through the cleanup after a signal to the whole
-process group, and is free within a second of a KILL of the script); an `--only` run ends with the partial check (it
+process group, and is free within a second of a KILL of the script; a later 75 (the boot, a build slot) exits 1); an
+`--only` run ends with the partial check (it
 passes beside an earlier gallery that lacks other scenarios, and fails when its pattern names no rendered card), a full
-run with the full check; the boundary line required with both counters at zero before each language's import; with the pool, the lease is released on success, failure and every signal, an interrupted `simpool acquire` is
+run with the full check; the boundary line required exactly once with both counters at zero before each language's
+import; with the pool, the lease is released on success, failure and every signal, an interrupted `simpool acquire` is
 stopped, and no `simctl` lifecycle call is made; in the fallback, one simulator at a time (waits at the start, fails if another
 one appears right before the boot, the build or the test), an ownership marker (`pending`, then the boot's identity), a failed
 `simctl list` fails the run, a failed final shutdown keeps the marker and fails the run; in both, every child tracked and
@@ -214,7 +227,8 @@ One entry in the scenario list, and nothing in the app:
    points and the capture scale (`points`, `scale`) of **every** scenario) so the page script never parses Swift.
    A scenario fails when its window's settled size differs from the requested one. It swaps the host app's own shared loader for the stub too.
 3. **`scripts/preview-gallery.py`**: `--import DIR [--partial]` (replace the gallery, or only the files of an
-   `--only` run), `--check` (the full check) and `--check --only <pattern> [--platform iphone|ipad|duo]` (the partial
+   `--only` run; a partial import also removes the images of scenarios the manifest no longer has, so a deleted or
+   renamed scenario leaves no stray PNG), `--check` (the full check) and `--check --only <pattern> [--platform iphone|ipad|duo]` (the partial
    check of one run's scenarios; the platform names the device's gallery, `previews/<lang>/` or
    `previews/<device>/<lang>/`), `--coverage-views`, `--coverage XCRESULT` (see above); with
    `scripts/preview-luminance.swift` for the lit check.
@@ -262,6 +276,11 @@ One entry in the scenario list, and nothing in the app:
      `network: …`); `network` counts the requests that reached the app's real session past the stub. The script
      fails the run, **before anything is imported**, when the line is missing or a counter is not zero, so the
      report's network-call count is a gate, not a note (xFractal: `gallery: boundaries isolation=0 network=0`, see Status).
+     The line must appear **exactly once** in each snapshot run's log (each device and each language reads its own
+     log): two lines, even two zero ones, fail the run too.
+     A map view (MapKit) loads its tiles outside the stub's reach, so a scenario that mounts one without the
+     `imagery` flag counts as a crossing; the cards that show a map on purpose are listed on their own line
+     (`gallery: declared MapKit tiles: <slugs>`), the one visible exception.
    - **Lifecycle tests**: `scripts/test_snapshot_gallery.sh` runs the script against stubs of `simpool`,
      `buildlock`, `xcodebuild` and `xcrun`, with PATH limited to the stubs and the system directories (no real
      pool, build slot or simulator), and proves the lease is released on success, on a failed acquire, build,
@@ -311,7 +330,7 @@ check reads it from the manifest entry's `points` x `scale` and fails an entry w
 `GalleryScenarios.swift` and `GalleryFixtures.swift`; a `//` or `/* */` comment is ignored; a line marked
 `// gallery: allowed, <why>` on the same line passes for a `\.locale` line only, the marker read before the comment is
 stripped). xFractal's harness writes the scale: the Duo's inner poses
-(951 x 669 and 669 x 951 pt) at 3x, every other size at 2x. An `--only` run replaces only its own images and its partial check
+(951 x 669 and 669 x 951 pt) at 3x, every other size at 2x. An `--only` run replaces only its own images (and removes those of deleted scenarios) and its partial check
 judges those scenarios only, by every rule above (a stray image counts only when it belongs to one of them); the full
 check covers every scenario of the manifest. A `/develop` landing gate is done when the partial check of its scenarios
 passes; a full gallery (and `/testflight`'s full run) only when the full check [en] passes.

@@ -25,9 +25,11 @@
 #
 # One run at a time (a lock in the shared git directory, held across worktrees by scripts/gallery-lock.py, a holder
 # process that keeps it until this script's cleanup is over): a run that finds it held waits XFRACTAL_SNAPSHOT_LOCK_WAIT
-# seconds (600), then exits 75 naming the holder (`pid <n> · <checkout> · since <time>`, the line the holding run wrote
-# into the lock file; "holder not recorded" when it wrote none). The Mac stays awake for the whole run
-# (`caffeinate -dims`, released when the script ends).
+# seconds (600), then exits 75 naming the holder (`pid <n> · <checkout> · since <start>`, the line the holding run wrote
+# into the lock file, <start> being that pid's `LC_ALL=C ps -o lstart=`; quoted only while that pid is alive and its
+# start time matches, else "holder unknown"). A caller that passes SIMULATOR_UDID never waits: a held lock is exit 75 at
+# once. 75 means the gallery lock and nothing else: a pool or a build slot that gives up later in the run exits 1. The
+# Mac stays awake for the whole run (`caffeinate -dims`, released when the script ends).
 #
 # The simulator comes from the machine-wide pool when `simpool` and `buildlock` are on PATH: `simpool acquire --spec
 # iphone` (iPhone 17 Pro, iOS 27.0) leases a booted simulator to this script, waiting when the pool is full, and the
@@ -46,8 +48,9 @@
 # seconds, 10 by default; owned boot shut down) and exit 130, 143 and 129.
 #
 # The snapshot test ends with its boundary line, `gallery: boundaries isolation=0 network=0` (GalleryBoundaries: the
-# app's real saved state untouched, no request on the shared URL session). A run whose log lacks it, or whose line has
-# a counter that is not zero, fails before anything is imported.
+# app's real saved state untouched, no request on the shared URL session). The line must appear exactly once in each
+# language's log: a run whose log lacks it, holds it twice (even two zero lines), or whose line has a counter that is
+# not zero, fails before anything is imported.
 #
 # DerivedData is persistent (XFRACTAL_SNAPSHOT_DD, default ~/Library/Developer/Xcode/DerivedData/xFractal-snapshots):
 # build-for-testing is incremental. The whole gallery target runs, so its plain tests gate every render.
@@ -132,25 +135,32 @@ fi
 # find it) and which runs the script again as its child. The holder keeps the lock until that child has ended, its
 # cleanup included (a bare lockf in the script's process group let go as soon as a HUP or TERM to the group reached it), passes INT, TERM
 # and HUP on as TERM and then exits 130, 143 or 129, and frees the lock at once when the child is killed outright. It
-# waits XFRACTAL_SNAPSHOT_LOCK_WAIT seconds, then exits 75 naming the holder.
+# waits XFRACTAL_SNAPSHOT_LOCK_WAIT seconds, then exits 75 naming the holder; with SIMULATOR_UDID (--no-wait) it exits
+# 75 at once, since the caller's lease is not this script's to give back while it waits.
 if [ -z "${XFRACTAL_GALLERY_LOCKED:-}" ]; then
+    NO_WAIT=()
+    [ -n "${SIMULATOR_UDID:-}" ] && NO_WAIT=(--no-wait)
     # The lock lives in the git directory shared by the main checkout and its worktrees (also when the repository is a
     # submodule), so it is never part of a checkout.
     COMMON="$(git -C "$ROOT" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)"
     [ -n "$COMMON" ] || COMMON="$ROOT/.build"
     LOCK="${XFRACTAL_SNAPSHOT_LOCK:-$COMMON/snapshot-gallery.lock}"
     mkdir -p "$(dirname "$LOCK")"
-    exec python3 "$ROOT/scripts/gallery-lock.py" "$LOCK" "${XFRACTAL_SNAPSHOT_LOCK_WAIT:-600}" \
+    exec python3 "$ROOT/scripts/gallery-lock.py" ${NO_WAIT[@]+"${NO_WAIT[@]}"} "$LOCK" "${XFRACTAL_SNAPSHOT_LOCK_WAIT:-600}" \
         env XFRACTAL_GALLERY_LOCKED="$LOCK" "$ROOT/scripts/snapshot-gallery.sh" ${ARGS[@]+"${ARGS[@]}"}
 fi
 
 # The locked run names itself in the lock file (XFRACTAL_GALLERY_LOCKED is its path), for a run that waits: a separate
 # open, so the write does not touch the holder's lock. It empties the file when it ends, while the holder still holds the
 # lock for it, so it never erases a later holder's line: here for the exits before the cleanup trap, then in the
-# cleanup. The holder empties it too once this process has ended (a run ended by KILL included).
+# cleanup. The holder empties it too once this process has ended (a run ended by KILL included). "since" is this
+# process's start time as `LC_ALL=C ps -o lstart=` prints it (whitespace normalised): a waiter quotes the line only
+# while the pid is alive with that same start time, so a reused pid is never named. /bin/ps, not the PATH's: the lock
+# has nothing to do with the simulator identity the lifecycle tests stub.
 forget_holder() { case "$XFRACTAL_GALLERY_LOCKED" in /*) : > "$XFRACTAL_GALLERY_LOCKED" 2>/dev/null || true ;; esac; }
 case "$XFRACTAL_GALLERY_LOCKED" in
-    /*) printf 'pid %s · %s · since %s\n' "$$" "$ROOT" "$(date '+%Y-%m-%d %H:%M:%S')" > "$XFRACTAL_GALLERY_LOCKED" || true ;;
+    /*) printf 'pid %s · %s · since %s\n' "$$" "$ROOT" "$(LC_ALL=C /bin/ps -o lstart= -p $$ | tr -s ' \t' ' ' | sed 's/^ //; s/ $//')" \
+            > "$XFRACTAL_GALLERY_LOCKED" || true ;;
 esac
 trap forget_holder EXIT
 
@@ -335,6 +345,9 @@ cleanup_signal() {   # $1 = the exit status of the signal
 
 cleanup() {
     local status=$?
+    # 75 is the gallery lock's alone (scripts/gallery-lock.py): a later step that gave up with it (a pool, a build slot)
+    # ends the run with 1, so a caller never mistakes it for a busy gallery.
+    [ "$status" = 75 ] && status=1
     # A signal often comes more than once (a Ctrl-C or a closed terminal reaches this process directly, the lock holder
     # passes it on as TERM, and bash may run a pending trap again): an INT, TERM or HUP within 2 s of the cleanup's start
     # is taken for a copy of the first and ignored, so the lease release is not cut short; a later one ends the cleanup
@@ -460,9 +473,15 @@ for lang in "${LANGS[@]}"; do
              echo "snapshot test failed [$lang] (log: $WORK/test-$lang.log)" >&2; exit 1; }
     T_TEST1=$(now)
     grep -E "^gallery: [0-9]+ scenario" "$WORK/test-$lang.log" | sed "s/^/[$lang] /" || true
-    # The boundary line is a gate, not a note: the test's last one must be there with every counter at zero (the test
-    # asserts the same; this keeps the script's gate independent of it). Nothing is imported otherwise.
-    BOUNDARY="$(grep -E "^gallery: boundaries" "$WORK/test-$lang.log" | tail -1 || true)"
+    # The boundary line is a gate, not a note: exactly one in this language's log, with every counter at zero (the test
+    # asserts the same; this keeps the script's gate independent of it). Two lines, even two zero ones, mean the log is
+    # not one snapshot run's. Nothing is imported otherwise.
+    BOUNDARIES="$(grep -cE "^gallery: boundaries" "$WORK/test-$lang.log" || true)"
+    if [ "${BOUNDARIES:-0}" -gt 1 ]; then
+        echo "the boundary line appears $BOUNDARIES times in the log, not once [$lang] (log: $WORK/test-$lang.log)" >&2
+        exit 1
+    fi
+    BOUNDARY="$(grep -E "^gallery: boundaries" "$WORK/test-$lang.log" || true)"
     if [ "$BOUNDARY" != "gallery: boundaries isolation=0 network=0" ]; then
         echo "the boundary line 'gallery: boundaries isolation=0 network=0' is missing or a counter is not zero [$lang]: ${BOUNDARY:-no line} (log: $WORK/test-$lang.log)" >&2
         exit 1

@@ -52,6 +52,10 @@ git merge-base --is-ancestor origin/testflight main  # must succeed
 
 Changes you did not make: never stash, commit, discard or include them. Name them and ask Jean.
 
+In a repo whose `main` takes pull requests, `origin/testflight` not in `main` usually means the last
+`/testflight` pull request is still open: Jean merges it with a merge commit first. (xFractal's `main` takes
+direct pushes today.)
+
 ## 2. The candidate — new, resumed or nothing
 
 The marketing version is `CFBundleShortVersionString` in both Info plists, which must carry the same
@@ -249,7 +253,7 @@ app-store metadata --app xFractal-iOS --platform <P> --version <version> \
     --support-url https://github.com/jean-bovet/xFractal --marketing-url https://github.com/jean-bovet/xFractal \
     --privacy-url https://jean-bovet.ch/xfractal/privacy/ \
     --review-contact-email <apple-review address>   # from the global working agreement's contacts
-app-store prepare …                      # the same prepare again: gives the added locales their What's New
+app-store prepare …                      # the same prepare again, only when the first one created the version: gives the added locales their What's New
 app-store age-rating --app xFractal-iOS --set socialMediaAgeRestricted=false   # once (the app info is shared); 2.0 left it unanswered
 app-store attach-build --app xFractal-iOS --platform IOS --version <version> --build <build>     # the candidate's, from §2
 app-store attach-build --app xFractal-iOS --platform MAC_OS --version <version> --build <build>  # one run holds both platforms' builds
@@ -269,7 +273,10 @@ already exists, and `prepare` would set a What's New a first version cannot carr
 version has no phased release.
 
 **A new page locale** is added with `app-store metadata --add-locale <l> --name <l>=xFractal` (each new
-locale needs its name, as in the `metadata` call above), then `prepare` runs again so it gets its What's New.
+locale needs its name, as in the `metadata` call above). Run that `metadata` call **before** `prepare` whenever the
+version already exists (`app-store status` lists it: a resumed release, a first release), so one pass gives the new
+locale its What's New. `metadata` refuses a version that does not exist yet, so when `prepare` creates the version
+the order is the block's: `prepare`, `metadata`, then `prepare` again.
 
 **Known URLs.** The support and privacy URLs are recorded above: when `check` finds one missing, set it
 with `app-store metadata --app xFractal-iOS --platform <P> --version <version> --support-url … --privacy-url …`
