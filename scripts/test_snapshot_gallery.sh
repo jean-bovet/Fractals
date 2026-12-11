@@ -22,7 +22,7 @@ setup() {   # $1 = state ("Booted"|"Shutdown"|"missing"), $2 = lastBootedAt
     unset STUB_OTHER_GONE_AFTER STUB_OTHER_AFTER STUB_PGREP STUB_LSTART STUB_NO_IDENT STUB_OTHER_ON_BOOTSTATUS \
         STUB_BOOTSTATUS_BLOCK STUB_BUILD_BLOCK STUB_TEST_BLOCK STUB_BUILD_FAIL STUB_TEST_MODE STUB_OTHER_DURING_BUILD \
         STUB_IDENT_AFTER STUB_BOOT_NOOP STUB_SHUTDOWN_FAIL_AFTER_TEST STUB_IGNORE_TERM STUB_ACQUIRE_FAIL STUB_ACQUIRE_BLOCK \
-        STUB_BOUNDARY STUB_BOUNDARY_en STUB_BOUNDARY_fr STUB_RELEASE_SLOW
+        STUB_BOUNDARY STUB_BOUNDARY_en STUB_BOUNDARY_fr STUB_RELEASE_SLOW STUB_BOOT_STATUS STUB_BUILDLOCK_STATUS
     : > "$STUB_LOG"
     if [ "$1" = missing ]; then
         echo '{"devices": {"iOS 27.0": []}}' > "$STUB_STATE"
@@ -93,7 +93,7 @@ json.dump(data, open(sys.argv[1], "w"))
 PY
         fi
         cat "$STUB_STATE" ;;
-    boot) [ -n "${STUB_BOOT_NOOP:-}" ] || set_state Booted ;;
+    boot) [ -n "${STUB_BOOT_STATUS:-}" ] && exit "$STUB_BOOT_STATUS"; [ -n "${STUB_BOOT_NOOP:-}" ] || set_state Booted ;;
     bootstatus)
         fails bootstatus && exit 1
         [ -n "${STUB_BOOTSTATUS_BLOCK:-}" ] && { echo $$ > "$TMPDIR/boot.pid"; if [ -n "${STUB_IGNORE_TERM:-}" ]; then trap '' TERM; while :; do sleep 0.2; done; fi; exec sleep 60; }
@@ -203,6 +203,7 @@ STUB
     cat > "$T/bin/buildlock" <<'STUB'
 #!/bin/bash
 echo "buildlock $*" >> "$STUB_LOG"
+[ -n "${STUB_BUILDLOCK_STATUS:-}" ] && { echo "buildlock: no build slot within the wait" >&2; exit "$STUB_BUILDLOCK_STATUS"; }
 log=""
 while [ "$1" != -- ]; do
     case "$1" in --log) log="$2"; shift 2 ;; --folder|--wait) shift 2 ;; *) shift ;; esac
@@ -527,14 +528,18 @@ signalled_term_test_ignoring_term() { signalled TERM test ignore; }
 
 lock_file_empty() { [ -f "$XFRACTAL_SNAPSHOT_LOCK" ] && [ ! -s "$XFRACTAL_SNAPSHOT_LOCK" ]; }
 
-# The lock is held and its file names a live holder: the run waits the given time, then exits 75 naming it.
+# The start time of a process as the holder note records it (`LC_ALL=C ps -o lstart=`, whitespace normalised).
+lstart_of() { LC_ALL=C /bin/ps -o lstart= -p "$1" | tr -s ' \t' ' ' | sed 's/^ //; s/ $//'; }
+
+# The lock is held and its file names a live holder whose start time matches: the run waits the given time, then exits
+# 75 naming it.
 lock_held() {
     setup Booted boot-2
     mkdir -p "$(dirname "$XFRACTAL_SNAPSHOT_LOCK")"
     /usr/bin/lockf -k "$XFRACTAL_SNAPSHOT_LOCK" sleep 5 &
     local holder=$!
     sleep 0.5
-    local line="pid $holder · /somewhere/else · since 2026-01-02 03:04:05"
+    local line="pid $holder · /somewhere/else · since $(lstart_of "$holder")"
     echo "$line" > "$XFRACTAL_SNAPSHOT_LOCK"
     XFRACTAL_SNAPSHOT_LOCK_WAIT=1 gallery --no-open; local status=$?
     kill "$holder" 2>/dev/null; wait "$holder" 2>/dev/null
@@ -545,11 +550,13 @@ lock_held() {
 }
 
 # The lock is held by something that recorded nothing (an older script, a bare lockf): a line left by a process that
-# is gone is not the holder, nor is an empty file.
+# is gone is not the holder, nor is a live pid whose start time differs from the note's (a reused pid), nor an empty
+# file.
 lock_holder_stale() {
     local content gone
     true & gone=$!; wait "$gone"
-    for content in "pid $gone · /a/finished/run · since 2026-01-02 03:04:05" "" "not a holder line"; do
+    for content in "pid $gone · /a/finished/run · since 2026-01-02 03:04:05" "pid $$ · /a/finished/run · since Thu Jan  1 00:00:00 1970" \
+        "pid $$ · /a/finished/run" "" "not a holder line"; do
         setup Booted boot-2
         mkdir -p "$(dirname "$XFRACTAL_SNAPSHOT_LOCK")"
         /usr/bin/lockf -k "$XFRACTAL_SNAPSHOT_LOCK" sleep 5 &
@@ -560,9 +567,38 @@ lock_holder_stale() {
         XFRACTAL_SNAPSHOT_LOCK_WAIT=1 gallery --no-open; local status=$?
         kill "$holder" 2>/dev/null; wait "$holder" 2>/dev/null
         expect lock_holder_stale "'${content%% ·*}': exits 75" [ "$status" = 75 ]
-        expect lock_holder_stale "'${content%% ·*}': the holder is not recorded" grep -qx "snapshot-gallery: another gallery run still holds the lock after 1 s: holder not recorded" "$T/out.log"
+        expect lock_holder_stale "'${content%% ·*}': waits for an unknown holder" grep -qx "snapshot-gallery: waiting for another gallery run (up to 1 s): holder unknown" "$T/out.log"
+        expect lock_holder_stale "'${content%% ·*}': the holder is unknown" grep -qx "snapshot-gallery: another gallery run still holds the lock after 1 s: holder unknown" "$T/out.log"
         expect lock_holder_stale "'${content%% ·*}': the stale line is not shown" bash -c '! grep -q "finished/run\|not a holder line" "$0"' "$T/out.log"
     done
+}
+
+# A caller that passes SIMULATOR_UDID holds a lease the script cannot give back: a held lock is exit 75 at once, never
+# a wait.
+lock_held_given_udid() {
+    pool_setup
+    /usr/bin/lockf -k "$XFRACTAL_SNAPSHOT_LOCK" sleep 10 &
+    local holder=$! t0=$SECONDS
+    sleep 0.5
+    SIMULATOR_UDID="$OTHER" XFRACTAL_SNAPSHOT_LOCK_WAIT=30 gallery --no-open; local status=$?
+    local took=$((SECONDS - t0))
+    kill "$holder" 2>/dev/null; wait "$holder" 2>/dev/null
+    expect lock_held_given_udid "exits 75" [ "$status" = 75 ]
+    expect lock_held_given_udid "at once, not after the 30 s wait" [ "$took" -lt 5 ]
+    expect lock_held_given_udid "says why it does not wait" grep -q "^snapshot-gallery: another gallery run holds the lock; SIMULATOR_UDID given, so not waiting: holder unknown" "$T/out.log"
+    expect lock_held_given_udid "no wait announced" bash -c '! grep -q "waiting for another gallery run" "$0"' "$T/out.log"
+    expect lock_held_given_udid "touched nothing" not_called xcodebuild
+}
+
+# 75 means the gallery lock and nothing else: a later step that gives up with 75 (here the boot) ends the run with 1.
+other_75_is_1() {
+    setup Shutdown
+    STUB_BOOT_STATUS=75 gallery --no-open; local status=$?
+    expect other_75_is_1 "exits 1, not 75" [ "$status" = 1 ]
+    pool_setup
+    STUB_BUILDLOCK_STATUS=75 gallery --no-open; status=$?
+    expect other_75_is_1 "a build slot that gives up: exits 1" [ "$status" = 1 ]
+    expect other_75_is_1 "a build slot that gives up: released the lease" called "simpool release $POOL_UDID"
 }
 
 # A run that renders holds the lock: a second run names its process and checkout, and the first one, ended by TERM,
@@ -577,7 +613,7 @@ lock_names_running_run() {
     XFRACTAL_SNAPSHOT_LOCK_WAIT=1 gallery --no-open; local status=$?
     expect lock_names_running_run "the second run exits 75" [ "$status" = 75 ]
     expect lock_names_running_run "it names the first run's process, checkout and start" \
-        grep -Eq "^snapshot-gallery: another gallery run still holds the lock after 1 s: pid $recorded · $TREE · since [0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}\$" "$T/out.log"
+        grep -qx "snapshot-gallery: another gallery run still holds the lock after 1 s: pid $recorded · $TREE · since $(lstart_of "$recorded")" "$T/out.log"
     expect lock_names_running_run "the second run leased nothing" [ "$(grep -c "^simpool acquire" "$STUB_LOG")" = 1 ]
     kill -TERM "$first"; wait "$first"; status=$?
     expect lock_names_running_run "the first run exits 143" [ "$status" = 143 ]
@@ -951,6 +987,29 @@ boundary_isolation() { boundary_refused boundary_isolation "gallery: boundaries 
 boundary_malformed() { boundary_refused boundary_malformed "gallery: boundaries network=0" "gallery: boundaries network=0"; }
 boundary_trailing() { boundary_refused boundary_trailing "gallery: boundaries isolation=0 network=0 extra=1" "gallery: boundaries isolation=0 network=0 extra=1"; }
 
+# The line must appear exactly once in each run's log: two lines, even two zero ones, fail the run before import.
+boundary_twice() {
+    local status
+    pool_setup
+    STUB_BOUNDARY="gallery: boundaries isolation=0 network=0
+gallery: boundaries isolation=0 network=0" gallery --no-open; status=$?
+    expect boundary_twice "exits 1" [ "$status" = 1 ]
+    expect boundary_twice "says the line is not there once" grep -q "the boundary line appears 2 times in the log, not once \[en\] (log: " "$T/out.log"
+    expect boundary_twice "nothing imported" bash -c '! grep -q "^imported " "$0"' "$T/out.log"
+    expect boundary_twice "no gallery written" [ ! -e "$T/previews/en/manifest.json" ]
+    expect boundary_twice "lease released once" [ "$(grep -c "^simpool release $POOL_UDID" "$STUB_LOG")" = 1 ]
+}
+
+boundary_twice_per_language() {   # each language reads its own log: French printing it twice fails, English passes
+    pool_setup
+    STUB_BOUNDARY_fr="gallery: boundaries isolation=0 network=0
+gallery: boundaries isolation=0 network=0" gallery --no-open --only x --lang en,fr; local status=$?
+    expect boundary_twice_per_language "exits 1" [ "$status" = 1 ]
+    expect boundary_twice_per_language "English was imported" [ -e "$T/previews/en/manifest.json" ]
+    expect boundary_twice_per_language "French is refused" grep -q "the boundary line appears 2 times in the log, not once \[fr\]" "$T/out.log"
+    expect boundary_twice_per_language "French was not imported" [ ! -e "$T/previews/fr" ]
+}
+
 boundary_missing_fallback() {   # without the pool: the same gate, and the script's own boot is shut down
     setup Shutdown
     STUB_BOUNDARY="" gallery --no-open; local status=$?
@@ -1006,7 +1065,7 @@ pool_signalled_hup_test() { pool_signalled HUP test; }
 POOL_CASES="pool_run pool_only_fresh pool_only_beside_a_gallery pool_only_check_fails pool_only_artwork pool_only_no_term pool_only_art_work pool_ipad_only pool_opens_the_en_page pool_given_udid pool_ipad pool_duo pool_unknown_device pool_french pool_regions pool_unknown_language pool_language_needs_only pool_keep_booted pool_stale_marker pool_acquire_fails pool_build_fails pool_test_fails pool_check_fails
 pool_signalled_int_acquire pool_signalled_int_build pool_signalled_int_test pool_signalled_term_build pool_signalled_term_test
 pool_signalled_hup_test boundary_missing boundary_network boundary_isolation boundary_malformed boundary_trailing boundary_missing_fallback
-boundary_per_language"
+boundary_per_language boundary_twice boundary_twice_per_language lock_held_given_udid other_75_is_1"
 
 ALL="pending_marker interrupted_retry delayed_identity boot_not_booted fallback_identity identity_source_change
 stale_marker borrowed borrowed_run owned no_create keep_booted owned_run given_udid failed_list_shutdown failed_list_run waits_for_other
