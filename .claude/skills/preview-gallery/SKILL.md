@@ -76,8 +76,9 @@ each refused), and the script fails the run before the import unless the line is
 The lock is held by a holder process, `scripts/gallery-lock.py` (issue #20): the script takes it first by becoming the
 holder (`exec`, same pid) and runs again as its child. The holder keeps the lock until the child's cleanup is over,
 passes INT, TERM and HUP on as TERM and exits 130, 143 or 129, frees the lock at once when the child is killed outright,
-and empties the holder line when it lets go. The script's cleanup ignores a repeated signal (a Ctrl-C reaches it
-directly and through the holder), so only KILL cuts it short.
+and empties the holder line when it lets go. The script's cleanup takes an INT, TERM or HUP within 2 s of its start
+for a copy of the first signal (a Ctrl-C reaches it directly and through the holder) and ignores it, so the lease
+release is not cut short; a later one stops the cleanup.
 
 ## Run: `scripts/snapshot-gallery.sh`
 
@@ -127,7 +128,8 @@ fallback: used as it is, never leased, released, booted or shut down). Both `xco
 (the test with `--no-slot`), DerivedData `${XFRACTAL_SNAPSHOT_DD:-~/Library/Developer/Xcode/DerivedData/xFractal-snapshots}`.
 The run builds once and runs the whole gallery target, so the plain harness tests gate every render. A full run ends with
 `preview-gallery.py --check`; an `--only` run with `--check --only "<its pattern>" --platform <its device>`, the partial
-check (an `--only artwork` run renders no card and says so instead). Each pass runs in English with `-testRegion US`.
+check (the pattern's terms read as the test reads them: a pattern with no term is a full run; an `--only artwork` run
+renders no card and says so instead). Each pass runs in English with `-testRegion US`.
 
 Fallback (public repo: `simpool` or `buildlock` not on PATH): its own **xFractal Agent** simulator (created if missing),
 booted and shut down by the script, marker `${TMPDIR}/xfractal-snapshot-gallery.booted`, `xcodebuild` without `buildlock`;

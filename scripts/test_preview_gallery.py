@@ -1140,6 +1140,13 @@ class PartialCheckTests(GalleryTestCase):
         self.assertIn("stray image (skipped scenario): mid-screen.png", done.stdout)
         self.assertNotIn("elsewhere.png", done.stdout)
 
+    def test_a_pattern_without_terms_selects_every_scenario(self):
+        # As the snapshot test reads it: no term renders every scenario.
+        self.imported()
+        done = self.check("--only", " , ")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("CHECK OK [en] (partial): 3 cards", done.stdout)
+
     def test_a_pattern_that_names_no_scenario_fails(self):
         self.imported()
         done = self.check("--only", "nothing-like-it")

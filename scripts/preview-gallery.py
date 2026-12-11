@@ -137,8 +137,8 @@ def only_terms(pattern):
 
 
 def selected_by(entry, terms):
-    """The snapshot test's filter: a term in the lowercased name, or in the slug."""
-    return any(t in entry["name"].lower() or t in entry["slug"] for t in terms)
+    """The snapshot test's filter: a term in the lowercased name, or in the slug; no term selects every scenario."""
+    return not terms or any(t in entry["name"].lower() or t in entry["slug"] for t in terms)
 
 
 def load_manifest(out):

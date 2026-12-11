@@ -83,6 +83,10 @@ while [ $# -gt 0 ]; do
     esac
 done
 
+# The pattern's terms as the snapshot test reads them (split at commas, trimmed, lowercased, empty ones dropped): a
+# pattern with no term renders every scenario, so it is a full run.
+ONLY="$(python3 -c 'import sys; print(",".join(t.strip().lower() for t in sys.argv[1].split(",") if t.strip()))' "$ONLY")"
+
 # The gallery is English only: another language renders the App Store captures or a review set, always with --only.
 if [ -z "$ONLY" ]; then
     for l in "${LANGS[@]}"; do
@@ -321,13 +325,25 @@ run_xcodebuild() {   # $1 = log file, $2 = build|test, rest = xcodebuild argumen
     return "$rc"
 }
 
+cleanup_signal() {   # $1 = the exit status of the signal
+    if [ $((SECONDS - CLEANUP_T0)) -ge 2 ]; then
+        echo "snapshot-gallery: cleanup stopped by a second signal (simpool status shows any lease left)" >&2
+        forget_holder
+        exit "$1"
+    fi
+}
+
 cleanup() {
     local status=$?
-    # The cleanup runs to its end: a signal often comes twice (a Ctrl-C or a closed terminal reaches this process
-    # directly, and the lock holder passes it on as TERM), and the second one must not cut the lease release short. Only
-    # KILL stops it, and the holder then frees the lock at once.
+    # A signal often comes more than once (a Ctrl-C or a closed terminal reaches this process directly, the lock holder
+    # passes it on as TERM, and bash may run a pending trap again): an INT, TERM or HUP within 2 s of the cleanup's start
+    # is taken for a copy of the first and ignored, so the lease release is not cut short; a later one ends the cleanup
+    # (a hung cleanup can still be stopped; the holder then frees the lock).
     trap - EXIT
-    trap '' INT TERM HUP
+    CLEANUP_T0=$SECONDS
+    trap 'cleanup_signal 130' INT
+    trap 'cleanup_signal 143' TERM
+    trap 'cleanup_signal 129' HUP
     if [ -n "$CHILD" ]; then
         # TERM first; a child that ignores it is killed after a grace period (only the one this script started), then reaped.
         kill "$CHILD" 2>/dev/null || true
@@ -462,7 +478,7 @@ for lang in "${LANGS[@]}"; do
     # which passes in a fresh worktree with no earlier gallery. An --only run of the artwork alone renders no card.
     if [ -z "$ONLY" ]; then
         python3 scripts/preview-gallery.py --check "${lang_flag[@]}"
-    elif [ -z "$(printf '%s' "$ONLY" | tr ',' '\n' | tr -d ' ' | grep -vix artwork || true)" ]; then
+    elif [ -z "$(printf '%s' "$ONLY" | tr ',' '\n' | grep -vx artwork || true)" ]; then
         echo "[$lang] the artwork alone: no card to check"
     else
         python3 scripts/preview-gallery.py --check --only "$ONLY" --platform "$DEVICE" "${lang_flag[@]}"

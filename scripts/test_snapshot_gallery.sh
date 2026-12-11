@@ -196,7 +196,7 @@ case "$1" in
         [ -n "${STUB_ACQUIRE_FAIL:-}" ] && { echo "simpool: no simulator within the wait" >&2; exit 75; }
         [ -n "${STUB_ACQUIRE_BLOCK:-}" ] && { echo $$ > "$TMPDIR/acquire.pid"; exec sleep 60; }
         echo "77777777-0000-0000-0000-000000000000" ;;
-    release) if [ -n "${STUB_RELEASE_SLOW:-}" ]; then touch "$TMPDIR/releasing"; sleep 2; fi ;;
+    release) if [ -n "${STUB_RELEASE_SLOW:-}" ]; then touch "$TMPDIR/releasing"; sleep 4; fi ;;
     *) exit 2 ;;
 esac
 STUB
@@ -611,6 +611,43 @@ lock_kept_through_cleanup() {   # $1 = signal (HUP: a closed terminal, the defau
 
 lock_kept_through_cleanup_int() { lock_kept_through_cleanup INT; }
 
+# A signal while the run waits for the lock: it ends at once with the signal's status, nothing leased or built.
+lock_wait_signalled() {
+    pool_setup
+    /usr/bin/lockf -k "$XFRACTAL_SNAPSHOT_LOCK" sleep 10 &
+    local holder=$! i
+    sleep 0.5
+    XFRACTAL_SNAPSHOT_LOCK_WAIT=8 "$TREE/scripts/snapshot-gallery.sh" --no-open > "$T/out.log" 2>&1 &
+    local pid=$!
+    for i in $(seq 1 50); do grep -q "waiting for another gallery run" "$T/out.log" && break; sleep 0.1; done
+    kill -TERM "$pid"
+    for i in $(seq 1 20); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
+    expect lock_wait_signalled "ended within 2 s" bash -c '! kill -0 "$0" 2>/dev/null' "$pid"
+    kill -KILL "$pid" 2>/dev/null; wait "$pid"; local status=$?
+    kill "$holder" 2>/dev/null; wait "$holder" 2>/dev/null
+    expect lock_wait_signalled "exits 143" [ "$status" = 143 ]
+    expect lock_wait_signalled "leased nothing" not_called "simpool acquire"
+    expect lock_wait_signalled "built nothing" not_called xcodebuild
+}
+
+# A signal more than 2 s into the cleanup ends it (a hung cleanup can be stopped); one right away is a copy of the first.
+cleanup_second_repeat() {
+    pool_setup
+    STUB_TEST_BLOCK=1 STUB_RELEASE_SLOW=1 "$TREE/scripts/snapshot-gallery.sh" --no-open > "$T/out.log" 2>&1 &
+    local pid=$! i
+    for i in $(seq 1 100); do [ -s "$T/xcb.pid" ] && break; sleep 0.1; done
+    local script; script="$(sed -n 's/^pid \([0-9]*\) .*/\1/p' "$XFRACTAL_SNAPSHOT_LOCK")"
+    kill -TERM "$pid"
+    for i in $(seq 1 50); do [ -e "$T/releasing" ] && break; sleep 0.1; done
+    kill -TERM "$script"; sleep 2.5
+    expect cleanup_second_repeat "a repeat right away is ignored" bash -c '! grep -q "cleanup stopped" "$0"' "$T/out.log"
+    kill -TERM "$script"
+    wait "$pid"; local status=$?
+    expect cleanup_second_repeat "exits 143" [ "$status" = 143 ]
+    expect cleanup_second_repeat "said the cleanup was stopped" grep -q "cleanup stopped by a second signal" "$T/out.log"
+    expect cleanup_second_repeat "the lock is free" lock_free
+}
+
 # The script killed outright (KILL, no cleanup): the holder lets go within a second, though the stub test it started is
 # still running (it never inherited the lock).
 lock_freed_on_kill() {
@@ -754,6 +791,20 @@ pool_only_artwork() {   # the artwork alone renders no card: nothing to check, n
     expect pool_only_artwork "exits zero" [ "$status" = 0 ]
     expect pool_only_artwork "said there is no card to check" grep -q "the artwork alone: no card to check" "$T/out.log"
     expect pool_only_artwork "no check line" bash -c '! grep -q "^CHECK " "$0"' "$T/out.log"
+}
+
+pool_only_no_term() {   # a pattern with no term renders every scenario: a full run, with the full check
+    pool_setup
+    gallery --only " , " --no-open; local status=$?
+    expect pool_only_no_term "exits zero" [ "$status" = 0 ]
+    expect pool_only_no_term "ended with the full check" grep -q "^CHECK OK \[en\]: " "$T/out.log"
+}
+
+pool_only_art_work() {   # only the exact term "artwork" skips the check: "art work" names no scenario and fails
+    pool_setup
+    STUB_TEST_MODE=nomatch gallery --only "art work" --no-open; local status=$?
+    expect pool_only_art_work "exits 1" [ "$status" = 1 ]
+    expect pool_only_art_work "said CHECK FAILED (partial)" grep -q "CHECK FAILED \[en\] (partial)" "$T/out.log"
 }
 
 pool_ipad_only() {   # --device ipad --only: the partial check reads the iPad's gallery
@@ -952,7 +1003,7 @@ pool_signalled_term_build() { pool_signalled TERM build; }
 pool_signalled_term_test() { pool_signalled TERM test; }
 pool_signalled_hup_test() { pool_signalled HUP test; }
 
-POOL_CASES="pool_run pool_only_fresh pool_only_beside_a_gallery pool_only_check_fails pool_only_artwork pool_ipad_only pool_opens_the_en_page pool_given_udid pool_ipad pool_duo pool_unknown_device pool_french pool_regions pool_unknown_language pool_language_needs_only pool_keep_booted pool_stale_marker pool_acquire_fails pool_build_fails pool_test_fails pool_check_fails
+POOL_CASES="pool_run pool_only_fresh pool_only_beside_a_gallery pool_only_check_fails pool_only_artwork pool_only_no_term pool_only_art_work pool_ipad_only pool_opens_the_en_page pool_given_udid pool_ipad pool_duo pool_unknown_device pool_french pool_regions pool_unknown_language pool_language_needs_only pool_keep_booted pool_stale_marker pool_acquire_fails pool_build_fails pool_test_fails pool_check_fails
 pool_signalled_int_acquire pool_signalled_int_build pool_signalled_int_test pool_signalled_term_build pool_signalled_term_test
 pool_signalled_hup_test boundary_missing boundary_network boundary_isolation boundary_malformed boundary_trailing boundary_missing_fallback
 boundary_per_language"
@@ -962,7 +1013,7 @@ stale_marker borrowed borrowed_run owned no_create keep_booted owned_run given_u
 appears_before_boot appears_before_build appears_before_test build_fails test_fails import_fails check_fails
 interrupted_readiness signalled_int_bootstatus signalled_int_build signalled_int_test signalled_term_bootstatus signalled_term_build
 signalled_term_test signalled_hup_bootstatus signalled_hup_build signalled_hup_test signalled_term_bootstatus_ignoring_term
-signalled_term_build_ignoring_term signalled_term_test_ignoring_term lock_held lock_holder_stale lock_names_running_run lock_holder_cleared lock_kept_through_cleanup lock_kept_through_cleanup_int lock_freed_on_kill failed_shutdown failed_final_shutdown
+signalled_term_build_ignoring_term signalled_term_test_ignoring_term lock_held lock_holder_stale lock_names_running_run lock_holder_cleared lock_kept_through_cleanup lock_kept_through_cleanup_int lock_wait_signalled cleanup_second_repeat lock_freed_on_kill failed_shutdown failed_final_shutdown
 $POOL_CASES"
 for c in ${@:-$ALL}; do
     if declare -F "$c" > /dev/null; then "$c"; else echo "FAIL unknown case: $c"; FAILED=1; fi

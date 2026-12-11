@@ -1,6 +1,6 @@
 # Issue #20: preview gallery in line with the shared reference (test region, partial check, lock holder)
 
-Revision 1. Planned and approved by the agent on its own (the maintainer was unreachable for the day); decisions taken
+Revision 2 (after the implementation review: pattern terms normalised, the cleanup's signal window). Planned and approved by the agent on its own (the maintainer was unreachable for the day); decisions taken
 are listed below for review at landing.
 
 ## Problem
@@ -30,8 +30,11 @@ are listed below for review at landing.
   holder line and exits with the signal's status (130/143/129) or the child's. The lock descriptor is not inherited, so
   an orphaned `xcodebuild` never holds it; a KILLed script frees it at once. The script becomes the holder with `exec`
   (same pid: `caffeinate -w` and a caller's signal still find it).
-- The script's cleanup ignores INT/TERM/HUP while it runs: a group signal reaches it twice (directly and through the
-  holder), and the second must not cut the lease release short.
+- The script's cleanup takes an INT/TERM/HUP within 2 s of its start for a copy of the first signal and ignores it: a
+  group signal reaches it more than once (directly, through the holder, and bash may run a pending trap again), and a
+  copy must not cut the lease release short. A later signal stops the cleanup, so a hung one can still be ended.
+- The `--only` pattern is normalised as the test reads it (terms split at commas, trimmed, lowercased): no term is a
+  full run with the full check; only the exact term `artwork` skips the check.
 
 ## Alternatives rejected
 
@@ -47,7 +50,8 @@ are listed below for review at landing.
   keeps every card; `--platform`; an unknown platform refused; the full line has no partial mark.
 - `scripts/test_snapshot_gallery.sh`: `pool_only_fresh`, `pool_only_beside_a_gallery`, `pool_only_check_fails`,
   `pool_only_artwork`, `pool_ipad_only`, `pool_run` (full check line), `lock_kept_through_cleanup` (HUP and INT to the
-  group: red on the old script), `lock_freed_on_kill`. The stub test writes real 8 x 8 PNGs for `--only` runs; the pixel
+  group: red on the old script), `lock_freed_on_kill`, and after the review `pool_only_no_term`, `pool_only_art_work`,
+  `lock_wait_signalled`, `cleanup_second_repeat`; `PartialCheckTests` gains the no-term case. The stub test writes real 8 x 8 PNGs for `--only` runs; the pixel
   helper is compiled once per run of the file.
 - A real `scripts/snapshot-gallery.sh --only julia --no-open` in this fresh worktree ends with the partial check.
 - Landing command: the whole Mac suite and the warnings gate (`gates.md`), plus both script suites above.
@@ -64,10 +68,19 @@ are listed below for review at landing.
   one run with no card, and the script says so instead of checking.
 - Every `--only` run uses the partial check, the store-capture language runs included (they render only the slides'
   captures).
-- The cleanup can no longer be cut short by a second INT/TERM/HUP (only KILL, after which the holder frees the lock):
-  the price of keeping the lease release whole when a signal reaches the script twice.
+- During the first 2 s of the cleanup, repeated INT/TERM/HUP are ignored (copies of the first); after that one stops it.
+  The lease release has no deadline of its own (as before).
 - Test region stays `US` (no change in behaviour): recorded as the repo fact.
 
 ## Decision left open
 
 None.
+
+## Review rounds
+
+- Implementation, round 1 (`reviewer: codex`): accepted the two pattern edge cases (a pattern of only commas or spaces
+  skipped the check; `art work` matched the artwork exemption), the escape from a hung cleanup (the window above
+  replaces "ignore every repeat"), and a test of a signal during the lock wait (`lock_wait_signalled`). Rejected: "let
+  the holder alone clear the line" (the run still writes its own pid there, and clearing twice is harmless); a
+  deterministic test of a signal between the lock and `Popen` (no seam to stop there; the handler records it and
+  passes it on once the child exists). No blocker left, so no second round.
