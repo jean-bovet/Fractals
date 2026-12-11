@@ -10,7 +10,9 @@
 # --device duo     render on the pool's iPhone Duo (iOS 27.1, spec duo) into previews/duo/en/. The simulator must be folded: the
 #                  test fails before rendering unless the screen is the 466 x 678 pt outer display and compact. The inner
 #                  display's scenarios are fixed-size windows with the regular trait, on every pass
-# --only PATTERN   comma-separated substrings of scenario names or slugs; renders just those (the check covers all)
+# --only PATTERN   comma-separated substrings of scenario names or slugs; renders just those and ends with the partial
+#                  check of those scenarios alone (`CHECK OK [en] (partial): <n> cards`), so it passes in a fresh worktree
+#                  with no earlier gallery. A full run ends with the full check (every scenario).
 #                  A full run (or one whose PATTERN names "artwork") also renders GalleryFixtures.artwork, the App
 #                  Store creative-asset backgrounds, into previews/artwork/ at full size.
 # --lang en,fr     the languages to render, each one more test run (en, fr, de, it, es, pt-BR, ja, tr, ar, he): each language into its own folder (previews/en/, previews/fr/;
@@ -21,9 +23,10 @@
 # --verbose        also print the test's per-render timing lines
 # --shutdown       fallback only: shut down the simulator this script booted, and nothing else; never creates or boots one
 #
-# One run at a time (a lock in the shared git directory, held across worktrees): a run that finds it held waits
-# XFRACTAL_SNAPSHOT_LOCK_WAIT seconds (600), then exits 75 naming the holder (`pid <n> · <checkout> · since <time>`, the
-# line the holding run wrote into the lock file; "holder not recorded" when it wrote none). The Mac stays awake for the whole run
+# One run at a time (a lock in the shared git directory, held across worktrees by scripts/gallery-lock.py, a holder
+# process that keeps it until this script's cleanup is over): a run that finds it held waits XFRACTAL_SNAPSHOT_LOCK_WAIT
+# seconds (600), then exits 75 naming the holder (`pid <n> · <checkout> · since <time>`, the line the holding run wrote
+# into the lock file; "holder not recorded" when it wrote none). The Mac stays awake for the whole run
 # (`caffeinate -dims`, released when the script ends).
 #
 # The simulator comes from the machine-wide pool when `simpool` and `buildlock` are on PATH: `simpool acquire --spec
@@ -80,6 +83,10 @@ while [ $# -gt 0 ]; do
     esac
 done
 
+# The pattern's terms as the snapshot test reads them (split at commas, trimmed, lowercased, empty ones dropped): a
+# pattern with no term renders every scenario, so it is a full run.
+ONLY="$(python3 -c 'import sys; print(",".join(t.strip().lower() for t in sys.argv[1].split(",") if t.strip()))' "$ONLY")"
+
 # The gallery is English only: another language renders the App Store captures or a review set, always with --only.
 if [ -z "$ONLY" ]; then
     for l in "${LANGS[@]}"; do
@@ -120,8 +127,12 @@ if [ -z "${XFRACTAL_GALLERY_CAFFEINATED:-}" ] && command -v caffeinate > /dev/nu
 fi
 
 # One run at a time, across the main checkout and its worktrees. XFRACTAL_SNAPSHOT_LOCK is for the lifecycle tests.
-# The locked run is a child this wrapper forwards INT/TERM/HUP to (to the script under lockf), so a signal reaches the
-# script that owns the work.
+# The lock is taken before anything is leased (no lease is held while a run waits) by a small holder process,
+# scripts/gallery-lock.py, which this process becomes (exec: same pid, so caffeinate's -w and a caller's signal still
+# find it) and which runs the script again as its child. The holder keeps the lock until that child has ended, its
+# cleanup included (a bare lockf in the script's process group let go as soon as a HUP or TERM to the group reached it), passes INT, TERM
+# and HUP on as TERM and then exits 130, 143 or 129, and frees the lock at once when the child is killed outright. It
+# waits XFRACTAL_SNAPSHOT_LOCK_WAIT seconds, then exits 75 naming the holder.
 if [ -z "${XFRACTAL_GALLERY_LOCKED:-}" ]; then
     # The lock lives in the git directory shared by the main checkout and its worktrees (also when the repository is a
     # submodule), so it is never part of a checkout.
@@ -129,47 +140,14 @@ if [ -z "${XFRACTAL_GALLERY_LOCKED:-}" ]; then
     [ -n "$COMMON" ] || COMMON="$ROOT/.build"
     LOCK="${XFRACTAL_SNAPSHOT_LOCK:-$COMMON/snapshot-gallery.lock}"
     mkdir -p "$(dirname "$LOCK")"
-    LOCK_WAIT="${XFRACTAL_SNAPSHOT_LOCK_WAIT:-600}"
-    # Who holds the lock: the line the locked run wrote into the lock file (below), when its process is still there.
-    # Anything else (an older copy of the script or a bare lockf, which write nothing; a line a killed run left) is
-    # "holder not recorded". A hint for whoever reads the message: nothing is ever signalled from it.
-    lock_holder() {
-        local line pid
-        line="$(head -n 1 "$LOCK" 2>/dev/null || true)"
-        case "$line" in
-            "pid "[0-9]*)
-                pid="${line#pid }"; pid="${pid%% *}"
-                case "$pid" in *[!0-9]*) ;; *) if kill -0 "$pid" 2>/dev/null; then echo "$line"; return 0; fi ;; esac ;;
-        esac
-        echo "holder not recorded"
-    }
-    /usr/bin/lockf -k -s -t 0 "$LOCK" true || echo "snapshot-gallery: waiting for another gallery run (up to $LOCK_WAIT s): $(lock_holder)" >&2
-    /usr/bin/lockf -k -t "$LOCK_WAIT" "$LOCK" env XFRACTAL_GALLERY_LOCKED="$LOCK" "$ROOT/scripts/snapshot-gallery.sh" ${ARGS[@]+"${ARGS[@]}"} &
-    LOCKED=$!
-    # lockf does not pass a signal on to the command it runs: signal that command (its child), and lockf ends with it.
-    # A background child ignores SIGINT, so every initiating signal is forwarded as TERM; the wrapper then exits with the
-    # status of the signal that started it (130 INT, 129 HUP, 143 TERM) once the child's cleanup has finished.
-    SIGSTATUS=""
-    forward() { SIGSTATUS="$1"; pkill -TERM -P "$LOCKED" 2>/dev/null || kill -TERM "$LOCKED" 2>/dev/null || true; }
-    trap 'forward 130' INT
-    trap 'forward 129' HUP
-    trap 'forward 143' TERM
-    STATUS=0
-    wait "$LOCKED" || STATUS=$?
-    if [ "$STATUS" -gt 128 ]; then     # interrupted by the forwarded signal: collect the real status
-        AGAIN=0; wait "$LOCKED" || AGAIN=$?
-        [ "$AGAIN" != 127 ] && STATUS=$AGAIN
-    fi
-    [ "$STATUS" = 75 ] && echo "snapshot-gallery: another gallery run still holds the lock after $LOCK_WAIT s: $(lock_holder)" >&2
-    [ -n "$SIGSTATUS" ] && STATUS="$SIGSTATUS"
-    exit "$STATUS"
+    exec python3 "$ROOT/scripts/gallery-lock.py" "$LOCK" "${XFRACTAL_SNAPSHOT_LOCK_WAIT:-600}" \
+        env XFRACTAL_GALLERY_LOCKED="$LOCK" "$ROOT/scripts/snapshot-gallery.sh" ${ARGS[@]+"${ARGS[@]}"}
 fi
 
 # The locked run names itself in the lock file (XFRACTAL_GALLERY_LOCKED is its path), for a run that waits: a separate
-# open, so the write does not touch lockf's lock. It empties the file when it ends, while lockf still holds the lock
-# for it, so it never erases a later holder's line: here for the exits before the cleanup trap, then in the cleanup.
-# A run ended by KILL, or by a second signal during its cleanup, leaves its line: its process is gone, so no later run
-# takes it for the holder (lock_holder above).
+# open, so the write does not touch the holder's lock. It empties the file when it ends, while the holder still holds the
+# lock for it, so it never erases a later holder's line: here for the exits before the cleanup trap, then in the
+# cleanup. The holder empties it too once this process has ended (a run ended by KILL included).
 forget_holder() { case "$XFRACTAL_GALLERY_LOCKED" in /*) : > "$XFRACTAL_GALLERY_LOCKED" 2>/dev/null || true ;; esac; }
 case "$XFRACTAL_GALLERY_LOCKED" in
     /*) printf 'pid %s · %s · since %s\n' "$$" "$ROOT" "$(date '+%Y-%m-%d %H:%M:%S')" > "$XFRACTAL_GALLERY_LOCKED" || true ;;
@@ -347,9 +325,25 @@ run_xcodebuild() {   # $1 = log file, $2 = build|test, rest = xcodebuild argumen
     return "$rc"
 }
 
+cleanup_signal() {   # $1 = the exit status of the signal
+    if [ $((SECONDS - CLEANUP_T0)) -ge 2 ]; then
+        echo "snapshot-gallery: cleanup stopped by a second signal (simpool status shows any lease left)" >&2
+        forget_holder
+        exit "$1"
+    fi
+}
+
 cleanup() {
     local status=$?
-    trap - EXIT INT TERM HUP
+    # A signal often comes more than once (a Ctrl-C or a closed terminal reaches this process directly, the lock holder
+    # passes it on as TERM, and bash may run a pending trap again): an INT, TERM or HUP within 2 s of the cleanup's start
+    # is taken for a copy of the first and ignored, so the lease release is not cut short; a later one ends the cleanup
+    # (a hung cleanup can still be stopped; the holder then frees the lock).
+    trap - EXIT
+    CLEANUP_T0=$SECONDS
+    trap 'cleanup_signal 130' INT
+    trap 'cleanup_signal 143' TERM
+    trap 'cleanup_signal 129' HUP
     if [ -n "$CHILD" ]; then
         # TERM first; a child that ignores it is killed after a grace period (only the one this script started), then reaped.
         kill "$CHILD" 2>/dev/null || true
@@ -399,7 +393,7 @@ elif [ "$POOL" = 1 ]; then
     LEASED="$(cat "$LEASE_OUT")"; LEASE_OUT=""
     UDID="$LEASED"
     if [ "$rc" != 0 ] || [ -z "$UDID" ]; then
-        # Not simpool's 75 (a wait that ran out): the wrapper reads 75 as its own lock wait.
+        # Not simpool's 75 (a wait that ran out): 75 is the gallery lock's own wait (scripts/gallery-lock.py).
         echo "no $DEVICE simulator from the pool (simpool exit $rc; simpool status shows who holds them)" >&2
         exit 1
     fi
@@ -480,7 +474,15 @@ for lang in "${LANGS[@]}"; do
     echo "[$lang] $(grep -cE '^gallery: [a-z0-9-]+ (light|dark) ready' "$WORK/test-$lang.log" || true) per-render timing line(s)"
     lang_flag=(--lang "$lang")
     python3 scripts/preview-gallery.py --import "$WORK/png-$lang" ${ONLY:+--partial} "${lang_flag[@]}"
-    python3 scripts/preview-gallery.py --check "${lang_flag[@]}"
+    # A full run ends with the full check (every scenario); an --only run with the partial check of its own scenarios,
+    # which passes in a fresh worktree with no earlier gallery. An --only run of the artwork alone renders no card.
+    if [ -z "$ONLY" ]; then
+        python3 scripts/preview-gallery.py --check "${lang_flag[@]}"
+    elif [ -z "$(printf '%s' "$ONLY" | tr ',' '\n' | grep -vx artwork || true)" ]; then
+        echo "[$lang] the artwork alone: no card to check"
+    else
+        python3 scripts/preview-gallery.py --check --only "$ONLY" --platform "$DEVICE" "${lang_flag[@]}"
+    fi
     echo "timings [$lang]: test $(elapsed "$T_TEST0" "$T_TEST1")"
     [ "$DEVICE" = duo ] && { grep -E "^gallery: duo screen " "$WORK/test-$lang.log" | sed "s/^/[$lang] /" || true; }
     if [ -z "$FIRST_PAGE" ]; then

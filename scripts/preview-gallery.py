@@ -7,6 +7,7 @@ with light and dark side by side, sections and cards in the manifest's order.
 
     scripts/preview-gallery.py --import DIR [--partial] [--lang en]   # replace the language's gallery (--partial: only DIR's files)
     scripts/preview-gallery.py --check [--lang en] [--measure]        # every scenario complete and correctly rendered
+    scripts/preview-gallery.py --check --only PATTERN [--platform P] [--lang en]   # the partial check of one --only run
     scripts/preview-gallery.py --coverage-views                       # views no scenario names (informational)
     scripts/preview-gallery.py --coverage XCRESULT [--lang en]        # app line coverage of a test run onto the page
 
@@ -23,6 +24,12 @@ An import ends with `imported <n> image(s) into <dir>/`; a partial one adds `: <
 imports` (the cards this run rendered, and the others that still have an image). --check ends with `CHECK OK [en]: <n>
 cards, ...` (every card of the page, the skipped ones counted in the parenthesis), then one line per skipped card,
 `<slug> skipped: <why>`.
+--check --only PATTERN is the partial check of one --only run: only the scenarios PATTERN names (comma-separated
+substrings of names or slugs, matched as the snapshot test filters them: names case-blind) are judged, by every rule
+below, so it passes in a fresh worktree with no earlier gallery; images of other scenarios are not looked at, and a
+PATTERN that names no scenario fails. It ends with `CHECK OK [en] (partial): <n> cards, ...`. --platform iphone|ipad|duo
+names the device's gallery (previews/<lang>/, previews/ipad/<lang>/, previews/duo/<lang>/; iphone by default) for every
+command; a PREVIEW_GALLERY_OUT that already ends in the device's folder is used as it is.
 An English import also deletes the old layout's *.png, index.html and manifest.json at the root of previews/ (one-time cleanup).
 
 --check rebuilds the page first, then fails on: a scenario missing either image, a stray PNG no scenario expects, a
@@ -112,9 +119,26 @@ def expected_pixels(entry):
     return round(points[0] * scale), round(points[1] * scale)
 
 
+PLATFORMS = ("iphone", "ipad", "duo")   # the iPhone's gallery is previews/<lang>/, a device's previews/<device>/<lang>/
+PLATFORM = "iphone"   # set by main() from --platform
+
+
 def output_dir(lang):
     base = Path(os.environ.get("PREVIEW_GALLERY_OUT") or ROOT / "previews")
+    if PLATFORM != "iphone" and base.name != PLATFORM:
+        base = base / PLATFORM
     return base / lang
+
+
+def only_terms(pattern):
+    """The terms of an --only pattern, as the snapshot test reads XFRACTAL_SNAPSHOT_ONLY: split at commas, trimmed,
+    lowercased, empty ones dropped."""
+    return [t.strip().lower() for t in pattern.split(",") if t.strip()]
+
+
+def selected_by(entry, terms):
+    """The snapshot test's filter: a term in the lowercased name, or in the slug; no term selects every scenario."""
+    return not terms or any(t in entry["name"].lower() or t in entry["slug"] for t in terms)
 
 
 def load_manifest(out):
@@ -412,11 +436,17 @@ def scenario_file_problems():
     return problems
 
 
-def do_check(lang, measure=False, check_render_scale=True):
+def do_check(lang, measure=False, check_render_scale=True, only=None):
     out = output_dir(lang)
     manifest = load_manifest(out)
     build_page(manifest, out, lang)
     problems = scenario_file_problems()
+    if only is not None:
+        # The partial check: the page keeps every card, the rules below judge only the scenarios the pattern names.
+        terms = only_terms(only)
+        manifest = [e for e in manifest if selected_by(e, terms)]
+        if not manifest:
+            problems.append(f"no scenario matches --only '{only}'")
     slugs = [e["slug"] for e in manifest]
     for slug in sorted({s for s in slugs if slugs.count(s) > 1}):
         problems.append(f"duplicate slug: {slug}")
@@ -435,6 +465,9 @@ def do_check(lang, measure=False, check_render_scale=True):
     expected = {f"{s}{suffix}" for s in slugs if s not in skipped for suffix in (".png", ".dark.png")}
     of_skipped = {f"{s}{suffix}" for s in skipped for suffix in (".png", ".dark.png")}
     on_disk = {p.name for p in out.glob("*.png")}
+    if only is not None:   # the images of scenarios the pattern does not name are not this run's
+        named = {f"{s}{suffix}" for s in slugs for suffix in (".png", ".dark.png")}
+        on_disk &= named
     for file in sorted(expected - on_disk):
         problems.append(f"missing: {file}")
     for file in sorted(on_disk - expected):
@@ -635,12 +668,13 @@ def do_check(lang, measure=False, check_render_scale=True):
         (out / "calibration.json").write_text(json.dumps(calibration, indent=2, sort_keys=True), encoding="utf-8")
         for slug, record in sorted(calibration.items()):
             print(f"calibration {slug}: " + json.dumps(record, sort_keys=True))
+    mark = " (partial)" if only is not None else ""
     if problems:
-        print(f"CHECK FAILED [{lang}] ({len(problems)}):")
+        print(f"CHECK FAILED [{lang}]{mark} ({len(problems)}):")
         for problem in problems:
             print("  " + problem)
         sys.exit(1)
-    print(f"CHECK OK [{lang}]: {len(manifest)} cards, light and dark complete and correctly rendered"
+    print(f"CHECK OK [{lang}]{mark}: {len(manifest)} cards, light and dark complete and correctly rendered"
           + (f" ({len(skipped)} skipped, not rendered on this pass)" if skipped else "")
           + (" (measure mode: peek and sheet thresholds not enforced)" if measure else ""))
     # Each skipped card on its own line, with its reason.
@@ -729,11 +763,17 @@ def main():
     parser.add_argument("--coverage-views", action="store_true")
     parser.add_argument("--coverage", type=Path, metavar="XCRESULT")
     parser.add_argument("--lang", default="en")
+    parser.add_argument("--only", metavar="PATTERN")
+    parser.add_argument("--platform", choices=PLATFORMS, default="iphone")
     opts = parser.parse_args()
+    global PLATFORM
+    PLATFORM = opts.platform
+    if opts.only is not None and not opts.check:
+        parser.error("--only goes with --check (the partial check)")
     if opts.source:
         do_import(opts.source, opts.partial, opts.lang)
     if opts.check:
-        do_check(opts.lang, opts.measure)
+        do_check(opts.lang, opts.measure, only=opts.only)
     if opts.coverage:
         do_coverage(opts.coverage, opts.lang)
     if opts.coverage_views:

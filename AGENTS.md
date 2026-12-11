@@ -41,7 +41,7 @@ run the `xcodebuild` part alone. The `/develop` skill's gates build once (`build
 
 ```sh
 scripts/snapshot-gallery.sh                 # all 26 scenarios -> previews/en/index.html (gitignored), then CHECK OK
-scripts/snapshot-gallery.sh --only "julia"  # a subset
+scripts/snapshot-gallery.sh --only "julia"  # a subset, then CHECK OK [en] (partial): its cards
 scripts/snapshot-gallery.sh --device ipad   # the same scenarios on the iPad Pro 13-inch -> previews/ipad/en/ (Controls are columns there)
 scripts/snapshot-gallery.sh --device duo    # all 26 scenarios on the iPhone Duo -> previews/duo/en/
 scripts/snapshot-gallery.sh --only "…" --lang fr,de,it,es,pt-BR,ja,tr,ar,he # store captures only (/app-store-screenshots) -> previews/fr/, …
@@ -55,7 +55,8 @@ scripts/test_snapshot_gallery.sh                                      # lifecycl
   back with `simpool release` when the script ends, on success, failure or interrupt; both `xcodebuild` commands run under
   `buildlock`. The script never boots or shuts down a simulator itself. Without `simpool`/`buildlock` on PATH (a
   contributor's Mac) it falls back to its own **xFractal Agent** simulator, which it creates, boots and shuts down.
-- An `--only` run checks every scenario: in a fresh checkout run the whole gallery once first.
+- An `--only` run ends with the partial check of its own scenarios (`CHECK OK [en] (partial): <n> cards`), so it passes
+  in a fresh checkout; a full run ends with the full check of every scenario (`CHECK OK [en]: <n> cards`).
 - The gallery is English only; `--lang fr,de,it,es,pt-BR,ja,tr,ar,he` exists for the App Store screenshots alone, which
   render just the slides' captures (`--only`: the script refuses another language without it) into `previews/fr/`, …
   iPhone by default; `--device ipad` renders every scenario on the pool's iPad Pro 13-inch (M5) into its own gallery

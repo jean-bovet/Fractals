@@ -1079,5 +1079,114 @@ class MeasureTests(GalleryTestCase):
         self.assertIn("fractal not drawn", done.stdout)
 
 
+class PartialCheckTests(GalleryTestCase):
+    """`--check --only PATTERN [--platform P]`: the partial check of one --only run judges only the scenarios its pattern
+    names (comma-separated substrings of names or slugs, as the snapshot test filters them), on the platform it rendered."""
+
+    def partial_import(self, only, manifest=MANIFEST, *args, name="p", images=None):
+        done = self.run_script("--import", str(self.source(manifest=manifest, only=only, images=images, name=name)),
+                               "--partial", *args)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+
+    def test_fresh_folder_passes_with_only_what_was_rendered(self):
+        # A fresh worktree: no earlier gallery. The full check would still pass here (the first partial import keeps only
+        # what it rendered), so the English folder of an earlier gallery is the case that matters (below); this one pins
+        # the line.
+        self.partial_import({"mid-screen"})
+        done = self.check("--only", "mid")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("CHECK OK [en] (partial): 1 cards, light and dark complete and correctly rendered", done.stdout)
+
+    def test_ignores_scenarios_the_pattern_does_not_name(self):
+        # An earlier English gallery lacks a new scenario: the full check wants it, the partial check of another one does not.
+        self.imported(manifest=MANIFEST[:2])
+        self.partial_import({"zeta-screen"})
+        self.assertEqual(self.check().returncode, 1)
+        done = self.check("--only", "zeta")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("CHECK OK [en] (partial): 1 cards", done.stdout)
+
+    def test_judges_the_named_scenarios_by_every_rule(self):
+        blank = Image(46, 100, gray(128)).png()
+        self.partial_import({"mid-screen"}, images={"mid-screen": (blank, self.small()[1])})
+        done = self.check("--only", "mid")
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("CHECK FAILED [en]", done.stdout)
+        self.assertIn("blank render (every pixel one colour): mid-screen.png", done.stdout)
+
+    def test_a_named_scenario_without_its_images_fails(self):
+        self.imported(manifest=MANIFEST[:2])
+        self.partial_import({"zeta-screen"})
+        done = self.check("--only", "zeta,mid")
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("missing: mid-screen.png", done.stdout)
+
+    def test_matches_names_case_blind_and_slugs(self):
+        self.imported()
+        done = self.check("--only", " ZETA , mid-screen")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("CHECK OK [en] (partial): 2 cards", done.stdout)
+
+    def test_a_stray_image_of_a_named_scenario_counts_other_strays_do_not(self):
+        self.imported()
+        (self.en / "elsewhere.png").write_bytes(self.small()[0])
+        done = self.check("--only", "mid")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        skipped = [{**e, "skipped": "not on this pass"} if e["slug"] == "mid-screen" else e for e in MANIFEST]
+        (self.en / "manifest.json").write_text(json.dumps(skipped))
+        (self.en / "mid-screen.png").write_bytes(self.small()[0])
+        done = self.check("--only", "mid")
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("stray image (skipped scenario): mid-screen.png", done.stdout)
+        self.assertNotIn("elsewhere.png", done.stdout)
+
+    def test_a_pattern_without_terms_selects_every_scenario(self):
+        # As the snapshot test reads it: no term renders every scenario.
+        self.imported()
+        done = self.check("--only", " , ")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("CHECK OK [en] (partial): 3 cards", done.stdout)
+
+    def test_a_pattern_that_names_no_scenario_fails(self):
+        self.imported()
+        done = self.check("--only", "nothing-like-it")
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("no scenario matches --only 'nothing-like-it'", done.stdout)
+
+    def test_the_page_still_shows_every_card(self):
+        self.imported()
+        self.assertEqual(self.check("--only", "mid").returncode, 0)
+        page = (self.en / "index.html").read_text(encoding="utf-8")
+        for e in MANIFEST:
+            self.assertIn(f'id="{e["slug"]}"', page)
+
+    def test_platform_names_the_device_gallery(self):
+        # The iPad's gallery is previews/ipad/<lang>/ (the Duo's previews/duo/<lang>/); the iPhone's previews/<lang>/.
+        base = self.out
+        self.env["PREVIEW_GALLERY_OUT"] = str(base / "ipad")
+        self.partial_import({"mid-screen"})
+        self.env["PREVIEW_GALLERY_OUT"] = str(base)
+        done = self.check("--only", "mid", "--platform", "ipad")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("CHECK OK [en] (partial): 1 cards", done.stdout)
+        # Already pointed at the device's folder (as snapshot-gallery.sh does): not doubled.
+        self.env["PREVIEW_GALLERY_OUT"] = str(base / "ipad")
+        self.assertEqual(self.check("--only", "mid", "--platform", "ipad").returncode, 0)
+        # The iPhone's gallery has no such folder.
+        self.env["PREVIEW_GALLERY_OUT"] = str(base)
+        self.assertNotEqual(self.check("--only", "mid").returncode, 0)
+
+    def test_unknown_platform_is_refused(self):
+        self.imported()
+        done = self.check("--only", "mid", "--platform", "watch")
+        self.assertEqual(done.returncode, 2)
+
+    def test_full_check_line_has_no_partial_mark(self):
+        self.imported()
+        done = self.check()
+        self.assertIn("CHECK OK [en]: 3 cards", done.stdout)
+        self.assertNotIn("(partial)", done.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()

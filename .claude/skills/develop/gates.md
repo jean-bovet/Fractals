@@ -204,13 +204,14 @@ rules name (digits, the minus sign, what must not mirror, the gallery's directio
   is `pgrep -x xFractal`.
 - **Gallery:** `scripts/snapshot-gallery.sh` (the `/preview-gallery` skill), never in a step gate (a step only
   checks that its scenarios compile); when the look changes, the landing gate renders only the scenarios of
-  the screens the branch changed (`--only <scenarios>`; a fresh checkout needs one full run first, since an
-  `--only` run checks every scenario) and shows them to Jean before landing; the full gallery runs in
-  `/testflight`. A new or changed screen state needs its scenario
+  the screens the branch changed (`--only <scenarios>`, which ends with the partial check of those scenarios
+  alone, so it passes in a fresh worktree with no earlier gallery) and shows them to Jean before landing; the
+  full gallery and its full check run in `/testflight`. A new or changed screen state needs its scenario
   in `GalleryTests/GalleryFixtures.swift` and `GalleryScenarios.swift`. It leases its simulator from the
   pool and runs its builds under `buildlock` (its own DerivedData): never call `xcodebuild` or `simctl`
   around it. It keeps the Mac awake on its own (`caffeinate -dims -w $$`, bound to the script's process), so it
-  runs without a `caffeinate` prefix. Must end with `CHECK OK`. Never add a `#Preview`.
+  runs without a `caffeinate` prefix. The landing gate's run must end with `CHECK OK [en] (partial): <n> cards`
+  (`<n>` the scenarios named); a full run with `CHECK OK [en]: <n> cards`. Never add a `#Preview`.
 - **Script tests:** a change under `scripts/` also runs
   `python3 -m unittest discover -s scripts -p 'test_preview_gallery.py'` and
   `scripts/test_snapshot_gallery.sh`; a change to `scripts/coverage.sh` also runs `scripts/test_coverage.sh`.
