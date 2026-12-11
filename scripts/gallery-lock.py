@@ -14,8 +14,9 @@ process's own descriptor, never passed on to the child, so nothing the child lea
   the script, a bare lockf, a line a killed run left). The pid is only read (kill -0), never signalled.
 - INT, TERM or HUP while waiting: exits 130, 143 or 129, nothing run.
 - INT, TERM or HUP while COMMAND runs: TERM is passed on to the child (a background child ignores INT), the holder keeps
-  the lock until the child has ended, then exits 130, 143 or 129. A Ctrl-C reaches the child directly too (same process
-  group); the holder no longer lets go first, as a bare lockf in that group did.
+  the lock until the child has ended, then exits 130, 143 or 129. A signal to the whole process group (Ctrl-C, a closed
+  terminal) reaches the child directly too; the holder no longer lets go first, as a bare lockf in that group did on a
+  HUP or TERM.
 - The child killed outright (KILL): the holder sees it end at once and frees the lock.
 - Otherwise exits with the child's status (128 + n for a child ended by signal n). Before letting go it empties LOCK, so
   the next waiter never reads a line of a run that is over.

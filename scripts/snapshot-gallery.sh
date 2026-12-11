@@ -126,7 +126,7 @@ fi
 # The lock is taken before anything is leased (no lease is held while a run waits) by a small holder process,
 # scripts/gallery-lock.py, which this process becomes (exec: same pid, so caffeinate's -w and a caller's signal still
 # find it) and which runs the script again as its child. The holder keeps the lock until that child has ended, its
-# cleanup included (a bare lockf in the script's process group let go as soon as a Ctrl-C reached it), passes INT, TERM
+# cleanup included (a bare lockf in the script's process group let go as soon as a HUP or TERM to the group reached it), passes INT, TERM
 # and HUP on as TERM and then exits 130, 143 or 129, and frees the lock at once when the child is killed outright. It
 # waits XFRACTAL_SNAPSHOT_LOCK_WAIT seconds, then exits 75 naming the holder.
 if [ -z "${XFRACTAL_GALLERY_LOCKED:-}" ]; then

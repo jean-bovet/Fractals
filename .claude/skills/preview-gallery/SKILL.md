@@ -22,11 +22,14 @@ scheme `xFractal-iOS`, hosted unit-test target `xFractalGalleryTests` (`GalleryT
 scenario's seeded state, journal, sheet, scroll and size, defined once), `GalleryScenarios.swift` (the list, built from the
 fixtures), `GalleryHarness.swift` (mount, readiness, capture, validation), `SnapshotGalleryTests.swift` (the render test) and
 `GalleryScenarioTests.swift` (plain tests of the harness, run with every gallery run). Output: `previews/en/` (gitignored; every language has its own folder, nothing sits at the root of `previews/` but `artwork/`). Groups:
-Board, Controls, iPhone Duo · inner display. There is no approved visual spec: read the cards and judge. The plan and its
+Board, Controls, iPhone Duo · inner display. Test region: `US` (the default; every pass of the gallery and of the Mac
+window uses it in English). There is no approved visual spec: read the cards and judge. The plan and its
 outcome (measurements, thresholds, findings) are in `planning/gallery-scenarios-plan.md`. `GalleryTests/` is the iOS test target;
 `Tests/` stays the macOS logic tests.
 
-**English only, in every repo**, whatever languages the app ships (`-testLanguage en -testRegion US`). The gallery
+**English only, in every repo**, whatever languages the app ships (`-testLanguage en -testRegion <region>`). The
+region is a repo fact: `US` by default; a repo whose users read another region's dates, numbers and currency (`CH`)
+names it in its app section, and every pass of its gallery uses it. The gallery
 checks layout and appearance; translations are checked by the repo's catalog tests, not by screenshots. Never add
 a full language pass to the gallery. Two exceptions share one `--lang` option of the gallery scripts, always with
 `--only`, each language into its own folder (`previews/<platform>/fr/`):
@@ -42,8 +45,8 @@ The gallery page that counts, its gate and `CHECK OK [en]` stay English.
 xFractal: `--lang fr,de,it,es,pt-BR,ja,tr,ar,he` on `scripts/snapshot-gallery.sh` and `scripts/snapshot-mac.sh`
 renders into `previews/<lang>/` (`previews/ipad/<lang>/`, `previews/duo/<lang>/`, `previews/mac/<lang>/`). Its review set
 is the store captures (the `--only` list of `/app-store-screenshots`) plus `controls` (every Controls sheet, the screens
-with the most words). Unlike the reference, the gallery script builds a page and runs `--check` for each language folder
-too (the peek check mirrors for `ar` and `he`); a language's result is not the gate.
+with the most words). Unlike the reference, the gallery script builds a page and runs the partial check for each
+language folder too (the peek check mirrors for `ar` and `he`); a language's result is not the gate.
 
 26 scenarios, 52 images. **The iPhone Duo · inner display group** (9 scenarios) are the fixed-size windows of the
 iPhone Duo bullet below (the window and the hosting controller carry the regular size class override; 2853 x 2007 px). The Controls there are an inspector **column** beside the board (landscape) or laid over it with the
@@ -70,8 +73,11 @@ wrote no line: an older copy of the script, a bare `lockf`); the gallery test en
 two saved values changed in the real `UserDefaults.standard`, `network` the requests that reached `URLSession.shared`,
 each refused), and the script fails the run before the import unless the line is there with both counters at zero.
 
-Not yet in this repo's scripts (owed; never claim it in a report): the lock is a bare `lockf` the script runs under
-(a wrapper forwards INT, TERM and HUP to it), not a holder process.
+The lock is held by a holder process, `scripts/gallery-lock.py` (issue #20): the script takes it first by becoming the
+holder (`exec`, same pid) and runs again as its child. The holder keeps the lock until the child's cleanup is over,
+passes INT, TERM and HUP on as TERM and exits 130, 143 or 129, frees the lock at once when the child is killed outright,
+and empties the holder line when it lets go. The script's cleanup ignores a repeated signal (a Ctrl-C reaches it
+directly and through the holder), so only KILL cuts it short.
 
 ## Run: `scripts/snapshot-gallery.sh`
 
@@ -87,10 +93,14 @@ scripts/snapshot-gallery.sh --no-open           # do not open the page (agents, 
   `<slug> skipped: <why>`, and after a partial import how many cards it rendered and how many were kept from earlier
   imports (xFractal's script prints `CHECK OK [en]: <n> cards, light and dark complete and correctly rendered
   (<k> skipped, not rendered on this pass)`, `<n>` counting every card of the page, then the skipped lines; the
-  rendered and kept counts are on the `imported …` line above it). Then read the new or changed PNGs in both appearances (see Report). `simpool status` shows nothing
+  rendered and kept counts are on the `imported …` line above it; an `--only` run's line is the partial check's,
+  `CHECK OK [en] (partial): <n> cards, …`, `<n>` counting the cards its pattern names). Then read the new or changed PNGs in both appearances (see Report). `simpool status` shows nothing
   leased by the run.
-- **A fresh checkout needs one full run first**: `--check` covers every scenario, so an `--only` run fails until a
-  full gallery exists.
+- **A partial run checks only what it rendered.** An `--only` run (or one platform's pass) ends with the
+  **partial check**: only its scenarios, on the platforms it rendered, are judged, so it passes in a fresh worktree
+  with no earlier gallery. That is how `/develop`'s landing gate runs, and it prints
+  `CHECK OK [en] (partial): <n> cards`. The **full check** (every scenario on every platform) follows a full render:
+  `/testflight`'s full run, or a full gallery run by hand.
 - **One gallery run at a time per repo**: a script that can be run from several worktrees takes a lock in the
   shared git directory, so two of them never render at once. It takes the lock **before** leasing a
   simulator (no lease is held while it waits), waits a bounded time (10 min, say), then exits 75 naming the holder,
@@ -98,7 +108,6 @@ scripts/snapshot-gallery.sh --no-open           # do not open the page (agents, 
   process owns the lock and the script runs under it: a bare `lockf` dies with the script's process group and
   lets go before the cleanup is over, while a holder keeps the lock until the cleanup ends and frees it within a
   second when the script is killed outright.
-  Not yet in xFractal's script (the holder process): see Status.
 - **iPhone Duo** (`--device duo`, pool spec `duo`, iOS 27.1): `simctl` cannot fold or unfold a simulator (Xcode 27.1),
   so it stays folded. The phone-sized scenarios render on the outer display (466 x 678 pt, compact width, the status
   bar on the side); the script asserts that size before labelling the captures. The inner display's poses are
@@ -116,17 +125,21 @@ with `simpool release <udid> --app ch.arizonasoftware.xfractal` by the exit trap
 script never boots, shuts down, creates or erases one. `SIMULATOR_UDID` names the caller's simulator instead (pool or
 fallback: used as it is, never leased, released, booted or shut down). Both `xcodebuild` commands run under `buildlock --folder <DerivedData>`
 (the test with `--no-slot`), DerivedData `${XFRACTAL_SNAPSHOT_DD:-~/Library/Developer/Xcode/DerivedData/xFractal-snapshots}`.
-The run builds once and runs the whole gallery target, so the plain harness tests gate every render. An `--only` run in a
-fresh checkout fails the check (it covers every scenario): run the whole gallery once first.
+The run builds once and runs the whole gallery target, so the plain harness tests gate every render. A full run ends with
+`preview-gallery.py --check`; an `--only` run with `--check --only "<its pattern>" --platform <its device>`, the partial
+check (an `--only artwork` run renders no card and says so instead). Each pass runs in English with `-testRegion US`.
 
 Fallback (public repo: `simpool` or `buildlock` not on PATH): its own **xFractal Agent** simulator (created if missing),
 booted and shut down by the script, marker `${TMPDIR}/xfractal-snapshot-gallery.booted`, `xcodebuild` without `buildlock`;
 `--keep-booted` and `--shutdown` apply to it only (with the pool they do nothing).
 
 Lifecycle (tested by `scripts/test_snapshot_gallery.sh` with stub `xcrun`, `xcodebuild`, `simpool` and `buildlock`, PATH
-limited to the stubs and the system directories): one run at a time (`lockf` in the shared git directory, 10 minutes
-(`XFRACTAL_SNAPSHOT_LOCK_WAIT` seconds), then exit 75 naming the holder; the holding run writes its line into the lock
-file and empties it when it ends); the boundary line required with both counters at zero before each language's import; with the pool, the lease is released on success, failure and every signal, an interrupted `simpool acquire` is
+limited to the stubs and the system directories): one run at a time (the holder's flock in the shared git directory, 10
+minutes (`XFRACTAL_SNAPSHOT_LOCK_WAIT` seconds), then exit 75 naming the holder; the holding run writes its line into the
+lock file and it is emptied when the run ends; the lock stays held through the cleanup after a signal to the whole
+process group, and is free within a second of a KILL of the script); an `--only` run ends with the partial check (it
+passes beside an earlier gallery that lacks other scenarios, and fails when its pattern names no rendered card), a full
+run with the full check; the boundary line required with both counters at zero before each language's import; with the pool, the lease is released on success, failure and every signal, an interrupted `simpool acquire` is
 stopped, and no `simctl` lifecycle call is made; in the fallback, one simulator at a time (waits at the start, fails if another
 one appears right before the boot, the build or the test), an ownership marker (`pending`, then the boot's identity), a failed
 `simctl list` fails the run, a failed final shutdown keeps the marker and fails the run; in both, every child tracked and
@@ -199,7 +212,10 @@ One entry in the scenario list, and nothing in the app:
    points and the capture scale (`points`, `scale`) of **every** scenario) so the page script never parses Swift.
    A scenario fails when its window's settled size differs from the requested one. It swaps the host app's own shared loader for the stub too.
 3. **`scripts/preview-gallery.py`**: `--import DIR [--partial]` (replace the gallery, or only the files of an
-   `--only` run), `--check`, `--coverage-views`, `--coverage XCRESULT` (see above); with `scripts/preview-luminance.swift` for the lit check.
+   `--only` run), `--check` (the full check) and `--check --only <pattern> [--platform iphone|ipad|duo]` (the partial
+   check of one run's scenarios; the platform names the device's gallery, `previews/<lang>/` or
+   `previews/<device>/<lang>/`), `--coverage-views`, `--coverage XCRESULT` (see above); with
+   `scripts/preview-luminance.swift` for the lit check.
    **A public repo** (xFractal is one): the manifest and the page hold no absolute path, and the PNGs are written
    without metadata.
    **Output layout**: one folder per language (`previews/<lang>/`, English in `previews/en/`), the page at the top of it, everything else in subfolders:
@@ -228,8 +244,8 @@ One entry in the scenario list, and nothing in the app:
    - Persistent DerivedData; `-skipPackageUpdates -disableAutomaticPackageResolution` once the packages are
      resolved (otherwise every run resolves remote packages).
    - `build-for-testing` once, then one `test-without-building -only-testing:<snapshot class>
-     -parallel-testing-enabled NO -enableCodeCoverage NO -testLanguage en -testRegion US` (`--lang` repeats that
-     run per language).
+     -parallel-testing-enabled NO -enableCodeCoverage NO -testLanguage en -testRegion <region>` (xFractal: `US`;
+     `--lang` repeats that run per language, each with its own region).
    - The variables go in **xcodebuild's environment** as `TEST_RUNNER_<NAME>=… xcodebuild …`; written as
      arguments they become build settings and never reach the test.
    - The exit trap also runs on INT, TERM and HUP, so an interrupted run still releases its lease (a lease granted
@@ -293,8 +309,10 @@ check reads it from the manifest entry's `points` x `scale` and fails an entry w
 `GalleryScenarios.swift` and `GalleryFixtures.swift`; a `//` or `/* */` comment is ignored; a line marked
 `// gallery: allowed, <why>` on the same line passes for a `\.locale` line only, the marker read before the comment is
 stripped). xFractal's harness writes the scale: the Duo's inner poses
-(951 x 669 and 669 x 951 pt) at 3x, every other size at 2x. An `--only` run replaces only its own images; the check still covers
-every scenario. The gallery is done only when `--check` [en] passes.
+(951 x 669 and 669 x 951 pt) at 3x, every other size at 2x. An `--only` run replaces only its own images and its partial check
+judges those scenarios only, by every rule above (a stray image counts only when it belongs to one of them); the full
+check covers every scenario of the manifest. A `/develop` landing gate is done when the partial check of its scenarios
+passes; a full gallery (and `/testflight`'s full run) only when the full check [en] passes.
 
 ## Converting a repo (from `#Preview`s)
 
