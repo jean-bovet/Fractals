@@ -10,9 +10,10 @@ Only the tests the work needs run: one test by name for a red proof and between 
 gate once, on the final code, with only what the change needs; everything only in the full run, before
 a build.
 
-**Step gates** run after each plan step and each fix round: the build, the warnings check and the tests
-the step added or touched, plus those the plan names for it, by name (through the repo's single-test
-command where it has one, § This repo's gates), never the whole suite and never the preview gallery: a
+**Step gates** run after each plan step and each fix round: the build, then the tests the step added
+or touched, plus those the plan names for it, by name, all on that one build (every named class in one
+run where the repo's script takes several, § This repo's gates). No warnings check: it runs once, in
+the landing gate. Never the whole suite and never the preview gallery: a
 step that adds or changes scenarios only checks that they compile, and the look is shown to Jean at the
 landing gate. A step or fix round that adds or changes a UI test runs that test by name, on one device,
 never whole UI suites or several devices: the landing gate does those. A docs-only step runs no build
@@ -22,13 +23,16 @@ The **landing gate** runs **once per plan**, on the final code, on a fresh `<dd>
 warnings check, the tests the plan names, and the obvious additions the repo's script derives from the
 change itself (the test files the change added or modified, a package's suite when the package changed,
 say), on every device or screen size the change affects; plus, before landing, the gallery shown to
-Jean (the scenarios concerned, or in full) when the look changes. The plan's test plan ends with the
+Jean when the look changes: only the scenarios of the screens the branch changed (the full gallery runs
+in the full run; Jean's decision, 2026-12-08). The plan's test plan ends with the
 landing command, which names the tests that exercise the changed code and the devices. Where the script
 prints its selection (what was named, what it added), quote it in the report. Step gates never replace
-it. It starts only once the last implementation review round and its fixes are committed, never while a
-round may still change the code. A later tree (a fix round, the rebase, the squash on `main`) reruns
-the landing gate when it changed anything outside the docs-only paths
-(`git diff --name-only <the commit the last landing gate passed on>` answers; a script that skips the
+it. Independent halves (iOS and macOS, say, each with its own device and build folder) may run in
+parallel within the `buildlock` and `simpool` limits, with the unit tests and Release builds alongside.
+It may start once the last step is committed, while the implementation review runs. A later tree (a
+fix round, the rebase, the squash on `main`) that changed anything outside the docs-only paths reruns
+only the suites and devices the change touched, on top of the earlier pass
+(`git diff --name-only <the commit the last landing gate passed on>` decides; a script that skips the
 stages already green on the identical tree reruns only what the change reaches); a docs-only change
 runs the docs-only checks below.
 
@@ -95,9 +99,12 @@ The **full run** (every test suite on every device, coverage, the full gallery) 
 
 ## Red proof
 
-A regression test is proven red without its fix before it goes green: commit the fix first, revert
-only the fix's lines, run the test and see it fail, restore with `git checkout -- <file>` (never a
-hand-written inverse), then confirm `git status` is clean and grep the tree for any temporary marker.
+Tests first: each step writes its new or changed tests before the code, runs them and records them
+failing (the red proof, its summary line in the report), then writes the code and runs them green. No
+revert-and-restore cycle after the fact. Only a test that could be written only after the code is
+proven red the old way, and the report says why: commit the fix, revert only the fix's lines, run the
+test and see it fail, restore with `git checkout -- <file>` (never a hand-written inverse), then confirm
+`git status` is clean and grep the tree for any temporary marker.
 A red-proof run builds incrementally in the step gates' `<dd>` and runs only the test class concerned,
 never the whole suite: the landing gate and the full run cover the rest. Build once applies: an Xcode test
 target is rebuilt with `build-for-testing` and run with
@@ -108,6 +115,7 @@ No version bump during feature work.
 
 ## Warnings
 
+The warnings check runs once, in the landing gate, on its fresh `<dd>`; step gates skip it.
 Fix every warning the branch touches or reveals, including ones that predate it. Deprecations are
 fixed, never silenced (`@available`, `#warning`, suppression flags); if the fix conflicts with a
 documented decision, update that decision's comment. A build-only warnings check uses
@@ -128,10 +136,11 @@ working agreement, plans index and README stay consistent.
 
 ## String Catalogs
 
-A repo with a String Catalog: `catalog-sync --delete-stale`, then translations via the Xcode MCP
-`StringCatalogEdit` (open the worktree's project in Xcode first, not the main checkout's), then
-`catalog-sync --skip-build` once (it re-sorts the keys the editor wrote) and `catalog-sync --check
---skip-build`; commit the catalog with the step. This replaces an Xcode GUI build. A repo adopts it only
+A repo with a String Catalog: `catalog-sync --delete-stale`, then translations with `catalog-translate`
+(`catalog-translate <catalog> --missing > "$TMPDIR/todo.json"`, fill each `null`, `catalog-translate
+<catalog> < "$TMPDIR/todo.json"`; never edit the catalog's JSON by hand, and no Xcode MCP, which agents
+don't have; a key it leaves out, with substitutions or device variations, goes to Jean for Xcode), then
+`catalog-sync --skip-build` once and `catalog-sync --check --skip-build`; commit the catalog with the step. This replaces an Xcode GUI build. A repo adopts it only
 after `catalog-sync --check` on its main reports "catalog unchanged"; it needs the repo's
 `catalog_project`/`catalogs` registered in the repos manifest catalog-sync reads, a scheme named like the target, an iOS Simulator
 destination and `SWIFT_EMIT_LOC_STRINGS = YES` on each catalog target (it refuses otherwise). `--check`
@@ -151,8 +160,10 @@ rules name (digits, the minus sign, what must not mirror, the gallery's directio
   `xFractal.xcodeproj/project.xcproj` (by hand or in Xcode) and committed with the step.
 - **Test gate:** the scheme, project and destination of `AGENTS.md` § Running the tests, built once and run
   without building (that section shows a plain `xcodebuild test`, which re-links and relaunches the host app
-  on every run), with `<dd>` as the build folder. `xFractalTests` is hosted by the sandboxed Mac app, so the
-  run also holds the app's container lock (`buildlock --folder ~/Library/Containers/ch.arizonasoftware.xfractal --no-slot`):
+  on every run), with `<dd>` as the build folder. A step gate runs only the named test classes, every one on
+  that one build: one `-only-testing:xFractalTests/<Class>` per class (the class names are the XCTest
+  classes in `Tests/*.swift`). `xFractalTests` is hosted by the sandboxed Mac app, so the run also holds the
+  app's container lock (`buildlock --folder ~/Library/Containers/ch.arizonasoftware.xfractal --no-slot`):
 
   ```sh
   caffeinate -is buildlock --folder <dd> -- \
@@ -161,16 +172,18 @@ rules name (digits, the minus sign, what must not mirror, the gallery's directio
   caffeinate -is buildlock --folder ~/Library/Containers/ch.arizonasoftware.xfractal --no-slot -- \
     buildlock --folder <dd> --no-slot -- \
     xcodebuild test-without-building -project xFractal.xcodeproj -scheme xFractal-MAS -configuration Debug \
-    -destination 'platform=macOS' -derivedDataPath <dd>
+    -destination 'platform=macOS' -derivedDataPath <dd> \
+    -only-testing:xFractalTests/<ClassA> -only-testing:xFractalTests/<ClassB>
   ```
 
   The build is green on `** TEST BUILD SUCCEEDED **`; the run is green on `** TEST EXECUTE SUCCEEDED **` with
-  the test count (82 today, one of them skipped, more with each new test); a `FAILED`
-  line, a lower count or zero tests is red. macOS only, no simulator. Without a signing team the
-  app is signed ad hoc; if signing still fails, add `CODE_SIGNING_ALLOWED=NO`. Red proof: the same two
-  commands, the second with `-only-testing:xFractalTests/<Class>` added.
-- **Warnings gate:** zero warnings in our own sources (Swift and `Shaders.metal`), both platforms, each
-  target built with `-target` (never a scheme):
+  `Executed N tests`, N the named classes' test count; a `FAILED` line or zero tests is red (a class name
+  that ran no test is red). Without `-only-testing` the same run is the whole suite (82 tests today, one of
+  them skipped, more with each new test; a lower count is red): the landing gate and the full run only.
+  macOS only, no simulator. Without a signing team the app is signed ad hoc; if signing still fails, add
+  `CODE_SIGNING_ALLOWED=NO`. Red proof: the same two commands, run with the new tests before the code.
+- **Warnings gate** (landing gate only): zero warnings in our own sources (Swift and `Shaders.metal`), both
+  platforms, each target built with `-target` (never a scheme):
 
   ```sh
   caffeinate -is buildlock --folder <dd> -- xcodebuild -project xFractal.xcodeproj -target xFractalTests -configuration Debug SYMROOT=<dd>/build-mac COMPILER_INDEX_STORE_ENABLE=NO build
@@ -180,17 +193,20 @@ rules name (digits, the minus sign, what must not mirror, the gallery's directio
   (each test target builds its host app: `xFractal-MAS`, `xFractal-iOS`; `Tests/` also builds for iOS as
   `xFractalLogicTests`, so a test that only compiles on the Mac is caught here). Read `grep -E '(warning|error):'`
   of each log, after checking the exit status.
-- **Landing gate:** the test gate and the warnings gate above on a fresh `<dd>`; no UI suites (xFractal has
-  none, so no device to pick); the gallery when the look changes (below).
+- **Landing gate:** on a fresh `<dd>`, the test gate above without `-only-testing` (the whole Mac suite: it
+  is one small app-hosted bundle on one destination, so it stands in for the plan's named tests plus what
+  the change adds) and the warnings gate (both lock the same `<dd>`, so they run one after the other); no UI
+  suites (xFractal has none, so no device to pick); the gallery when the look changes (below).
 - **Full run:** the test gate, the iOS run of the `xFractal-iOS` scheme (`xFractalGalleryTests` and
   `xFractalLogicTests`) with `scripts/coverage.sh`, and the full `scripts/snapshot-gallery.sh`: `/testflight`
   § Test gate only.
 - **Running-app check:** `xFractalTests` and `scripts/snapshot-mac.sh` are hosted by the Mac app: the check
   is `pgrep -x xFractal`.
 - **Gallery:** `scripts/snapshot-gallery.sh` (the `/preview-gallery` skill), never in a step gate (a step only
-  checks that its scenarios compile); when the look changes, the landing gate renders the scenarios concerned
-  (`--only <scenarios>`, or in full: a fresh checkout needs one full run first) and shows them to Jean before
-  landing; the full gallery runs in `/testflight`. A new or changed screen state needs its scenario
+  checks that its scenarios compile); when the look changes, the landing gate renders only the scenarios of
+  the screens the branch changed (`--only <scenarios>`; a fresh checkout needs one full run first, since an
+  `--only` run checks every scenario) and shows them to Jean before landing; the full gallery runs in
+  `/testflight`. A new or changed screen state needs its scenario
   in `GalleryTests/GalleryFixtures.swift` and `GalleryScenarios.swift`. It leases its simulator from the
   pool and runs its builds under `buildlock` (its own DerivedData): never call `xcodebuild` or `simctl`
   around it. It keeps the Mac awake on its own (`caffeinate -dims -w $$`, bound to the script's process), so it
@@ -201,5 +217,5 @@ rules name (digits, the minus sign, what must not mirror, the gallery's directio
 - **Frozen appcast:** `git diff --exit-code main -- docs/appcast.xml` must be clean.
 - **String Catalog:** `xFractal/Localizable.xcstrings` (one catalog for both apps); the `catalog-sync`
   commands are in `AGENTS.md` § Languages. The translations are French, German, Italian, Spanish, Brazilian
-  Portuguese, Japanese, Turkish, Hebrew and Arabic. `LocalizationTests` (in the test gate) fails on a key
-  missing a translation and on a stale key.
+  Portuguese, Japanese, Turkish, Hebrew and Arabic. `LocalizationTests` (in the landing gate; a step that
+  touches the catalog names it in its step gate) fails on a key missing a translation and on a stale key.
